@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 import os
 import stat
@@ -13,6 +14,7 @@ from copy import deepcopy
 from db import file_lock
 from db.project_methods import ProjectMethods
 from db.project_structure import ProjectStructure
+from workers.platform_dirs import PlatformDirs
 
 
 class FossaDB(ProjectMethods):
@@ -78,9 +80,33 @@ class FossaDB(ProjectMethods):
     def __init__(self, network_base_path):
         self.network_base_path = Path(network_base_path).resolve()
         self.database_file_path = self.network_base_path / "fossa.db"
+        self.backup_file_path = self.network_base_path / "fossa.db.bak"
+        self.initialized_marker_path = (
+            self.network_base_path / ".fossa.db.initialized"
+        )
+        network_path_hash = hashlib.sha256(
+            os.fsencode(str(self.network_base_path))
+        ).hexdigest()
+        local_data_path = PlatformDirs(
+            "Fossa",
+            "Joseph Hansen",
+        ).user_data_path
+        self.local_database_marker_path = (
+            local_data_path / f"network-db-{network_path_hash}.initialized"
+        )
         self.lock_file_path = self.network_base_path / ".fossa.db.lock"
         self._storage_diagnostic_reported = False
         try:
+            if (
+                sys.platform == "darwin"
+                and not self._MacVolumeIsMounted(
+                    str(self.network_base_path)
+                )
+            ):
+                raise FileNotFoundError(
+                    "Configured SMB network volume is not mounted: "
+                    f"{self.network_base_path}"
+                )
             if not self.network_base_path.is_dir():
                 raise FileNotFoundError(
                     f"FossaDB network path is unavailable: {self.network_base_path}"
@@ -90,7 +116,36 @@ class FossaDB(ProjectMethods):
             self._ReportFailure(f"FossaDB initialization failed: {error}")
             raise
 
+    @staticmethod
+    def _MacVolumeIsMounted(network_path, mount_check=None):
+        if mount_check is None:
+            mount_check = os.path.ismount
+        network_path = str(network_path)
+        volume_prefix = "/Volumes/"
+        if network_path == "/Volumes":
+            return False
+        if not network_path.startswith(volume_prefix):
+            return True
+
+        candidate = "/Volumes"
+        for component in network_path[len(volume_prefix):].split("/"):
+            if not component:
+                continue
+            candidate = f"{candidate}/{component}"
+            if mount_check(candidate):
+                return True
+        return False
+
     def _ReportFailure(self, message, network_base_path=None, artist="FossaDB"):
+        if (
+            sys.platform == "darwin"
+            and not self._MacVolumeIsMounted(
+                str(self.network_base_path)
+            )
+        ):
+            print(f"FossaDB failure: {message}", file=sys.stderr)
+            return False
+
         reporter = None
         try:
             from workers.core import FossaWorker, LFRoles
@@ -123,6 +178,24 @@ class FossaDB(ProjectMethods):
             try:
                 if self.database_file_path.exists():
                     self._ReadDatabase()
+                    self._AtomicCopy(
+                        self.database_file_path,
+                        self.backup_file_path,
+                    )
+                    self._MarkDatabaseInitialized()
+                elif self.backup_file_path.exists():
+                    self._ReadDatabase()
+                    self._MarkDatabaseInitialized()
+                elif (
+                    self.initialized_marker_path.exists()
+                    or self.local_database_marker_path.exists()
+                ):
+                    message = (
+                        "Fossa database and its backup are both missing; "
+                        "refusing to create an empty database"
+                    )
+                    self._ReportFailure(message)
+                    raise FileNotFoundError(message)
                 else:
                     if not self.network_base_path.is_dir():
                         raise FileNotFoundError(
@@ -138,22 +211,31 @@ class FossaDB(ProjectMethods):
             finally:
                 file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
 
+    @staticmethod
+    def _ReadDatabaseFile(database_path):
+        with database_path.open(mode="r", encoding="utf-8") as file:
+            database = json.load(file)
+        if not isinstance(database, dict):
+            raise ValueError(
+                f"Fossa database must be a JSON object: {database_path}"
+            )
+        return database
+
     def _ReadDatabase(self):
         if not self.database_file_path.exists():
-            message = f"Fossa database file is missing: {self.database_file_path}"
+            if self.backup_file_path.is_file():
+                return self._RestoreDatabaseFromBackup()
+            message = (
+                f"Fossa database file is missing and no backup is available: "
+                f"{self.database_file_path}"
+            )
             self._ReportFailure(message)
             raise FileNotFoundError(message)
 
         last_error = OSError("Fossa database read retry exhausted")
         for attempt in range(5):
             try:
-                with self.database_file_path.open(mode="r", encoding="utf-8") as file:
-                    database = json.load(file)
-                if not isinstance(database, dict):
-                    message = "Fossa database must be a JSON object"
-                    self._ReportFailure(message)
-                    raise ValueError(message)
-                return database
+                return self._ReadDatabaseFile(self.database_file_path)
             except (OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
                 last_error = error
                 if isinstance(error, OSError):
@@ -166,21 +248,108 @@ class FossaDB(ProjectMethods):
                         self._storage_diagnostic_reported = True
                 if attempt < 4:
                     time.sleep((attempt + 1) * 0.05)
+            except ValueError as error:
+                last_error = error
+                if attempt < 4:
+                    time.sleep((attempt + 1) * 0.05)
+        if (
+            self.backup_file_path.is_file()
+            and isinstance(
+                last_error,
+                (json.JSONDecodeError, UnicodeDecodeError, ValueError),
+            )
+        ):
+            return self._RestoreDatabaseFromBackup()
+        if isinstance(last_error, FileNotFoundError) and self.backup_file_path.is_file():
+            return self._RestoreDatabaseFromBackup()
         if isinstance(last_error, (json.JSONDecodeError, UnicodeDecodeError)):
             message = f"Fossa database JSON is corrupt: {last_error}"
             self._ReportFailure(message)
+            raise last_error
+        if isinstance(last_error, ValueError):
+            self._ReportFailure(str(last_error))
             raise last_error
         message = f"Fossa database read failed: {last_error}"
         self._ReportFailure(message)
         raise last_error
 
+    def _RestoreDatabaseFromBackup(self):
+        try:
+            database = self._ReadDatabaseFile(self.backup_file_path)
+        except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            message = (
+                f"Fossa database backup is unavailable or corrupt: "
+                f"{self.backup_file_path}: {error}"
+            )
+            self._ReportFailure(message)
+            raise RuntimeError(message) from error
+
+        self._AtomicCopy(self.backup_file_path, self.database_file_path)
+        self._ReportFailure(
+            f"Restored Fossa database from backup: {self.backup_file_path}"
+        )
+        return database
+
+    def _AtomicCopy(self, source_path, destination_path):
+        temporary_path = Path(destination_path).with_name(
+            f".{Path(destination_path).name}.{uuid.uuid4().hex}.tmp"
+        )
+        last_error = OSError("Fossa database copy retry exhausted")
+        try:
+            for attempt in range(5):
+                try:
+                    with Path(source_path).open("rb") as source:
+                        with temporary_path.open("xb") as destination:
+                            shutil.copyfileobj(source, destination)
+                            destination.flush()
+                            os.fsync(destination.fileno())
+                    os.replace(temporary_path, destination_path)
+                    if os.name != "nt":
+                        try:
+                            directory_fd = os.open(
+                                str(Path(destination_path).parent),
+                                os.O_RDONLY,
+                            )
+                            try:
+                                os.fsync(directory_fd)
+                            finally:
+                                os.close(directory_fd)
+                        except OSError as error:
+                            self._ReportFailure(
+                                "Fossa database copy directory fsync failed "
+                                f"after atomic replacement: {error}"
+                            )
+                    return
+                except OSError as error:
+                    last_error = error
+                    temporary_path.unlink(missing_ok=True)
+                    if attempt < 4:
+                        time.sleep((attempt + 1) * 0.05)
+            raise last_error
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+    def _MarkDatabaseInitialized(self):
+        for marker_path in (
+            self.initialized_marker_path,
+            self.local_database_marker_path,
+        ):
+            marker_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with marker_path.open(mode="x", encoding="utf-8") as file:
+                    file.write("initialized\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+            except FileExistsError:
+                continue
+
     def IsConnected(self):
-        if not self.network_base_path.is_dir() or not self.database_file_path.is_file():
+        if not self.network_base_path.is_dir():
             return False
 
         try:
-            self._ReadDatabase()
-        except (OSError, ValueError):
+            self.GetDatabaseSnapshot()
+        except (OSError, RuntimeError, ValueError):
             return False
         return True
 
@@ -278,17 +447,20 @@ class FossaDB(ProjectMethods):
             self._ReportFailure(message)
             raise ValueError(message)
 
-        if database == {} and self.database_file_path.exists():
+        if (
+            not self.database_file_path.exists()
+            and self.backup_file_path.is_file()
+        ):
+            self._RestoreDatabaseFromBackup()
+
+        existing_path = (
+            self.database_file_path
+            if self.database_file_path.exists()
+            else self.backup_file_path
+        )
+        if database == {} and existing_path.is_file():
             try:
-                with self.database_file_path.open("r", encoding="utf-8") as file:
-                    existing = json.load(file)
-                if not isinstance(existing, dict):
-                    message = (
-                        "Refusing to replace a corrupted Fossa database because "
-                        "its JSON root is not an object"
-                    )
-                    self._ReportFailure(message)
-                    raise RuntimeError(message)
+                existing = self._ReadDatabaseFile(existing_path)
                 if existing:
                     message = (
                         "Refusing to replace a non-empty Fossa database with an "
@@ -296,7 +468,7 @@ class FossaDB(ProjectMethods):
                     )
                     self._ReportFailure(message)
                     raise RuntimeError(message)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
                 message = "Refusing to replace a corrupted Fossa database"
                 self._ReportFailure(message)
                 raise RuntimeError(message)
@@ -304,14 +476,23 @@ class FossaDB(ProjectMethods):
         temporary_path = self.database_file_path.with_name(
             f".fossa.db.{uuid.uuid4().hex}.tmp"
         )
-        last_error = OSError("Fossa database write retry exhausted")
         try:
+            with temporary_path.open(mode="x", encoding="utf-8") as file:
+                json.dump(database, file)
+                file.flush()
+                os.fsync(file.fileno())
+
+            if self.database_file_path.is_file():
+                self._AtomicCopy(
+                    self.database_file_path,
+                    self.backup_file_path,
+                )
+            elif not self.backup_file_path.is_file():
+                self._AtomicCopy(temporary_path, self.backup_file_path)
+
+            last_error = OSError("Fossa database write retry exhausted")
             for attempt in range(5):
                 try:
-                    with temporary_path.open(mode="x", encoding="utf-8") as file:
-                        json.dump(database, file)
-                        file.flush()
-                        os.fsync(file.fileno())
                     os.replace(temporary_path, self.database_file_path)
                     if os.name != "nt":
                         try:
@@ -329,14 +510,19 @@ class FossaDB(ProjectMethods):
                                 f"atomic replacement: {error}"
                             )
                             self._ReportFailure(message)
-                    return
+                    break
                 except OSError as error:
                     last_error = error
                     if attempt < 4:
                         time.sleep((attempt + 1) * 0.05)
-                    else:
-                        break
-            raise last_error
+            else:
+                raise last_error
+
+            self._AtomicCopy(
+                self.database_file_path,
+                self.backup_file_path,
+            )
+            self._MarkDatabaseInitialized()
         finally:
             temporary_path.unlink(missing_ok=True)
 
