@@ -20,12 +20,13 @@ class References:
             self._write_preferences(data)
 
         self.blender_file_path_variable.set(data.get("blender_file_path", ""))
-        self.network_base_path_variable.set(
-            data.get(
-                "network_base_path",
-                self.network_base_path_variable.get(),
-            )
-        )
+        network_base_path = data.get("network_base_path")
+        if not isinstance(network_base_path, str):
+            network_base_path = self.network_base_path_variable.get()
+            if network_base_path:
+                data["network_base_path"] = network_base_path
+                self._write_preferences(data)
+        self.network_base_path_variable.set(network_base_path)
         self._set_selected_who(data)
         font_size_ticks = data.get("fontsize", 0)
         self._loading_persistence = True
