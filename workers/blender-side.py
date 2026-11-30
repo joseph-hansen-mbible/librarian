@@ -1,3 +1,4 @@
+import atexit
 import datetime
 import hashlib
 import json
@@ -27,6 +28,7 @@ STATE = {
     "checkout_busy": False,
     "last_database_target": "",
     "panel_sync_guard": False,
+    "atexit_checkin_registered": False,
 }
 
 
@@ -854,6 +856,40 @@ def fossa_checkin(dummy=None, force=False):
     return True
 
 
+def fossa_process_exit_checkin():
+    try:
+        cache = read_cache()
+        cache_target = normalized_blender_path(
+            cache.get("current_file", "")
+        )
+        if not cache_target or cache.get("blender_open") is not True:
+            return
+
+        STATE["session_opened"] = False
+        STATE["closing"] = True
+        checkin_saved = write_cache(
+            "",
+            blender_open=False,
+            recent_files=cache.get("recent_files", []),
+            checklist=cache.get("current_file_checklist", {}),
+            unlock_requested=cache.get("unlock_ssot_request", False),
+            unlock_count=cache.get("ssot_unlock_count", 0),
+            notes=cache.get("current_file_notes", ""),
+            closing_file=cache_target,
+        )
+        if checkin_saved:
+            write_log(
+                f"Process-exit check-in queued closing_file={cache_target!r}"
+            )
+        else:
+            write_log("Process-exit check-in failed to persist the local cache")
+    except Exception as error:
+        write_log(
+            f"Process-exit check-in failed: {error}; "
+            f"traceback={traceback.format_exc(limit=4).strip()}"
+        )
+
+
 @persistent
 def fossa_save_post(dummy=None):
     if STATE["closing"]:
@@ -1040,6 +1076,9 @@ def register_handlers():
     exit_handlers = getattr(handlers, "exit_pre", None)
     if exit_handlers is not None:
         replace_handler(exit_handlers, fossa_checkin)
+    elif not STATE["atexit_checkin_registered"]:
+        atexit.register(fossa_process_exit_checkin)
+        STATE["atexit_checkin_registered"] = True
     save_handlers = getattr(handlers, "save_post", None)
     if save_handlers is not None:
         replace_handler(save_handlers, fossa_save_post)
@@ -1080,6 +1119,10 @@ def initialize_fossa():
 
 
 def unregister():
+    if STATE["atexit_checkin_registered"]:
+        atexit.unregister(fossa_process_exit_checkin)
+        STATE["atexit_checkin_registered"] = False
+
     timers = getattr(bpy.app, "timers", None)
     if timers is not None:
         try:

@@ -105,7 +105,6 @@ def _blender_harness():
         )
 
         handlers = types.ModuleType("bpy.app.handlers")
-        handlers.exit_pre = []
         handlers.save_post = []
         handlers.load_post = []
         handlers.persistent = lambda callback: callback
@@ -341,6 +340,32 @@ class BlenderLifecycleTests(unittest.TestCase):
                 "Final notes",
             )
 
+    def test_blender_44_process_exit_fallback_checks_in_increment(self):
+        with _blender_harness() as harness:
+            version_two = self._save_as_version(harness, 2)
+            version_three = self._save_as_version(harness, 3)
+
+            self.assertTrue(
+                harness.module.STATE["atexit_checkin_registered"]
+            )
+            harness.module.fossa_process_exit_checkin()
+
+            cache = json.loads(
+                harness.cache_path.read_text(encoding="utf-8")
+            )
+            self.assertFalse(cache["blender_open"])
+            self.assertEqual(cache["current_file"], "")
+            self.assertEqual(cache["closing_file"], str(version_three))
+            self.assertEqual(cache["increment_from"], str(harness.base_file))
+            self.assertEqual(cache["increment_to"], str(version_three))
+            self.assertTrue(self._forward_cache_to_database(harness))
+
+            snapshot = harness.database.GetDatabaseSnapshot()
+            self.assertEqual(snapshot[harness.artist]["current_file"], "")
+            self.assertIn(str(version_two), snapshot[harness.artist]["recent_files"])
+            self.assertIn(str(version_three), snapshot[harness.artist]["recent_files"])
+            self.assertIn(str(version_three), snapshot["__blender_files__"])
+
     def test_checkin_after_increment_was_applied_still_releases_checkout(self):
         with _blender_harness() as harness:
             version_two = self._save_as_version(harness, 2)
@@ -452,7 +477,7 @@ class BlenderLifecycleTests(unittest.TestCase):
 
         self.assertEqual(BLENDER_CACHE_POLL_SECONDS, 2)
 
-    def test_real_blender_save_as_and_load_post_from_configured_preferences(self):
+    def test_real_blender_increment_and_shutdown_checkin_from_preferences(self):
         preferences_path = (
             Path(
                 PlatformDirs(
@@ -493,7 +518,7 @@ class BlenderLifecycleTests(unittest.TestCase):
             network_path.mkdir()
             artist = "Real Blender Lifecycle Test"
             base_file = network_path / "Rig_wip_01.blend"
-            version_two = network_path / "Rig_wip_02.blend"
+            version_three = network_path / "Rig_wip_03.blend"
 
             if sys.platform == "darwin":
                 app_data_path = (
@@ -558,7 +583,10 @@ class BlenderLifecycleTests(unittest.TestCase):
                     "project_name": "Rig",
                     "status": "wip",
                     "version": 1,
-                    "checklist": {},
+                    "checklist": {
+                        f"Checklist {index:02d}": False
+                        for index in range(18)
+                    },
                     "notes": "",
                 },
             )
@@ -619,16 +647,13 @@ class BlenderLifecycleTests(unittest.TestCase):
                         "    cache_path = bpy.fossa_appdata_cache",
                         "    with open(cache_path, encoding='utf-8') as cache_file:",
                         "        cache = json.load(cache_file)",
-                        "    result = {'events': events, 'cache': cache, 'active_file': bpy.data.filepath}",
+                        "    result = {'events': events, 'cache': cache, 'active_file': bpy.data.filepath, 'panel_ready': namespace['STATE']['panel_ready'], 'checklist_count': len(bpy.context.scene.fossa_checklist_items)}",
                         "except Exception as error:",
                         "    result = {'error': f'{type(error).__name__}: {error}', 'events': events}",
                         "    raise",
                         "finally:",
                         "    with open(result_path, 'w', encoding='utf-8') as result_file:",
                         "        json.dump(result, result_file)",
-                        "    if 'namespace' in locals():",
-                        "        bpy.app.handlers.exit_pre[:] = [handler for handler in bpy.app.handlers.exit_pre if handler.__name__ != 'fossa_checkin']",
-                        "        namespace['unregister']()",
                     )
                 ),
                 encoding="utf-8",
@@ -636,7 +661,7 @@ class BlenderLifecycleTests(unittest.TestCase):
             environment.update(
                 {
                     "FOSSA_TEST_BASE": str(base_file),
-                    "FOSSA_TEST_TARGET": str(version_two),
+                    "FOSSA_TEST_TARGET": str(version_three),
                     "FOSSA_TEST_WORKER": str(worker_script),
                     "FOSSA_TEST_RESULT": str(result_path),
                 }
@@ -670,15 +695,17 @@ class BlenderLifecycleTests(unittest.TestCase):
             self.assertNotIn("error", blender_result, blender_result)
             self.assertGreater(blender_result["events"]["save_post"], 0)
             self.assertGreater(blender_result["events"]["load_post"], 0)
+            self.assertTrue(blender_result["panel_ready"])
+            self.assertEqual(blender_result["checklist_count"], 18)
             self.assertEqual(
                 Path(blender_result["active_file"]).resolve(),
-                version_two.resolve(),
+                version_three.resolve(),
             )
             blender_cache = blender_result["cache"]
             self.assertTrue(blender_cache["blender_open"])
             self.assertEqual(
                 Path(blender_cache["current_file"]).resolve(),
-                version_two.resolve(),
+                version_three.resolve(),
             )
             self.assertEqual(
                 Path(blender_cache["increment_from"]).resolve(),
@@ -686,9 +713,36 @@ class BlenderLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(
                 Path(blender_cache["increment_to"]).resolve(),
-                version_two.resolve(),
+                version_three.resolve(),
             )
-            self.assertIn(str(version_two.resolve()), blender_cache["recent_files"])
+            self.assertIn(
+                str(version_three.resolve()),
+                blender_cache["recent_files"],
+            )
+            post_exit_cache = json.loads(
+                cache_path.read_text(encoding="utf-8")
+            )
+            self.assertFalse(post_exit_cache["blender_open"])
+            self.assertEqual(post_exit_cache["current_file"], "")
+            self.assertEqual(
+                Path(post_exit_cache["closing_file"]).resolve(),
+                version_three.resolve(),
+            )
+            self.assertEqual(
+                Path(post_exit_cache["increment_from"]).resolve(),
+                base_file.resolve(),
+            )
+            self.assertEqual(
+                Path(post_exit_cache["increment_to"]).resolve(),
+                version_three.resolve(),
+            )
+            blender_log = (app_data_path / "blender-startup.log").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn(
+                "Process-exit check-in queued closing_file=",
+                blender_log,
+            )
             self.assertTrue(self._forward_cache_to_database(
                 types.SimpleNamespace(
                     cache_path=cache_path,
@@ -701,11 +755,14 @@ class BlenderLifecycleTests(unittest.TestCase):
             snapshot = database.GetDatabaseSnapshot()
             self.assertEqual(
                 snapshot[artist]["current_file"],
-                str(version_two.resolve()),
+                "",
             )
-            self.assertIn(str(version_two.resolve()), snapshot[artist]["recent_files"])
             self.assertIn(
-                str(version_two.resolve()),
+                str(version_three.resolve()),
+                snapshot[artist]["recent_files"],
+            )
+            self.assertIn(
+                str(version_three.resolve()),
                 snapshot["__blender_files__"],
             )
             from gui.methods.MainLists import _BuildBlenderFileListRows
@@ -715,11 +772,11 @@ class BlenderLifecycleTests(unittest.TestCase):
                 snapshot,
             )
             self.assertIn(
-                str(version_two.resolve()),
+                str(version_three.resolve()),
                 {row["filepath"] for row in all_file_rows},
             )
             self.assertIn(
-                str(version_two.resolve()),
+                str(version_three.resolve()),
                 {row["filepath"] for row in recent_file_rows},
             )
 
