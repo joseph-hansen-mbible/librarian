@@ -844,6 +844,49 @@ class FossaDBResilienceTests(unittest.TestCase):
             json.loads(original_database),
         )
 
+    def test_transient_busy_primary_replacement_is_retried(self):
+        self.database.SaveProject(
+            "project-1",
+            "Project One",
+            "Active",
+            str(self.network_path),
+            "ABC",
+        )
+        original_replace = os.replace
+        busy_failures_remaining = 2
+
+        def fail_transiently(source, destination):
+            nonlocal busy_failures_remaining
+            if (
+                Path(destination) == self.database.database_file_path
+                and busy_failures_remaining
+            ):
+                busy_failures_remaining -= 1
+                raise OSError(errno.EBUSY, "Resource busy")
+            return original_replace(source, destination)
+
+        with patch("db.fossadb.os.replace", side_effect=fail_transiently):
+            self.database.SaveProject(
+                "project-2",
+                "Project Two",
+                "Active",
+                str(self.network_path),
+                "DEF",
+            )
+
+        self.assertEqual(busy_failures_remaining, 0)
+        snapshot = self.database.GetDatabaseSnapshot()
+        self.assertEqual(
+            set(snapshot["__projects__"]),
+            {"project-1", "project-2"},
+        )
+        self.assertEqual(
+            json.loads(
+                self.database.backup_file_path.read_text(encoding="utf-8")
+            ),
+            snapshot,
+        )
+
     def test_primary_deleted_mid_mutation_is_restored_before_write(self):
         self.database.SaveProject(
             "project-1",

@@ -1,4 +1,5 @@
 import datetime
+import errno
 import hashlib
 import json
 import os
@@ -15,6 +16,10 @@ from db import file_lock
 from db.project_methods import ProjectMethods
 from db.project_structure import ProjectStructure
 from workers.platform_dirs import PlatformDirs
+
+DATABASE_REPLACE_RETRY_TIMEOUT_SECONDS = 10
+DATABASE_REPLACE_RETRY_DELAY_SECONDS = 0.1
+DATABASE_REPLACE_MAX_RETRY_DELAY_SECONDS = 1
 
 
 class FossaDB(ProjectMethods):
@@ -294,40 +299,59 @@ class FossaDB(ProjectMethods):
         temporary_path = Path(destination_path).with_name(
             f".{Path(destination_path).name}.{uuid.uuid4().hex}.tmp"
         )
-        last_error = OSError("Fossa database copy retry exhausted")
         try:
-            for attempt in range(5):
+            with Path(source_path).open("rb") as source:
+                with temporary_path.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
+                    destination.flush()
+                    os.fsync(destination.fileno())
+            self._ReplaceFileWithRetry(temporary_path, destination_path)
+            if os.name != "nt":
                 try:
-                    with Path(source_path).open("rb") as source:
-                        with temporary_path.open("xb") as destination:
-                            shutil.copyfileobj(source, destination)
-                            destination.flush()
-                            os.fsync(destination.fileno())
-                    os.replace(temporary_path, destination_path)
-                    if os.name != "nt":
-                        try:
-                            directory_fd = os.open(
-                                str(Path(destination_path).parent),
-                                os.O_RDONLY,
-                            )
-                            try:
-                                os.fsync(directory_fd)
-                            finally:
-                                os.close(directory_fd)
-                        except OSError as error:
-                            self._ReportFailure(
-                                "Fossa database copy directory fsync failed "
-                                f"after atomic replacement: {error}"
-                            )
-                    return
+                    directory_fd = os.open(
+                        str(Path(destination_path).parent),
+                        os.O_RDONLY,
+                    )
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
                 except OSError as error:
-                    last_error = error
-                    temporary_path.unlink(missing_ok=True)
-                    if attempt < 4:
-                        time.sleep((attempt + 1) * 0.05)
-            raise last_error
+                    self._ReportFailure(
+                        "Fossa database copy directory fsync failed "
+                        f"after atomic replacement: {error}"
+                    )
         finally:
             temporary_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _ReplaceFileWithRetry(source_path, destination_path):
+        deadline = (
+            time.monotonic() + DATABASE_REPLACE_RETRY_TIMEOUT_SECONDS
+        )
+        retry_delay = DATABASE_REPLACE_RETRY_DELAY_SECONDS
+        transient_errors = {
+            errno.EBUSY,
+            errno.EACCES,
+            errno.EPERM,
+            getattr(errno, "ETXTBSY", errno.EBUSY),
+        }
+
+        while True:
+            try:
+                os.replace(source_path, destination_path)
+                return
+            except OSError as error:
+                if error.errno not in transient_errors:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(retry_delay, remaining))
+                retry_delay = min(
+                    retry_delay * 2,
+                    DATABASE_REPLACE_MAX_RETRY_DELAY_SECONDS,
+                )
 
     def _MarkDatabaseInitialized(self):
         for marker_path in (
@@ -497,33 +521,26 @@ class FossaDB(ProjectMethods):
             elif not self.backup_file_path.is_file():
                 self._AtomicCopy(temporary_path, self.backup_file_path)
 
-            last_error = OSError("Fossa database write retry exhausted")
-            for attempt in range(5):
+            self._ReplaceFileWithRetry(
+                temporary_path,
+                self.database_file_path,
+            )
+            if os.name != "nt":
                 try:
-                    os.replace(temporary_path, self.database_file_path)
-                    if os.name != "nt":
-                        try:
-                            directory_fd = os.open(
-                                str(self.database_file_path.parent),
-                                os.O_RDONLY,
-                            )
-                            try:
-                                os.fsync(directory_fd)
-                            finally:
-                                os.close(directory_fd)
-                        except OSError as error:
-                            message = (
-                                "Fossa database directory fsync failed after "
-                                f"atomic replacement: {error}"
-                            )
-                            self._ReportFailure(message)
-                    break
+                    directory_fd = os.open(
+                        str(self.database_file_path.parent),
+                        os.O_RDONLY,
+                    )
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
                 except OSError as error:
-                    last_error = error
-                    if attempt < 4:
-                        time.sleep((attempt + 1) * 0.05)
-            else:
-                raise last_error
+                    message = (
+                        "Fossa database directory fsync failed after "
+                        f"atomic replacement: {error}"
+                    )
+                    self._ReportFailure(message)
 
             self._AtomicCopy(
                 self.database_file_path,
