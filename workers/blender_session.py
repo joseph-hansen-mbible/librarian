@@ -8,7 +8,7 @@ from workers.models import LocalCacheData, LFRoles
 from workers.platform_dirs import PlatformDirs
 
 
-BLENDER_CACHE_POLL_SECONDS = 20
+BLENDER_CACHE_POLL_SECONDS = 2
 
 
 def BlenderSessionCachePath(artist):

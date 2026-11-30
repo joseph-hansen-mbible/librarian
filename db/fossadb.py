@@ -1173,8 +1173,34 @@ class FossaDB(ProjectMethods):
                                 Path(active_checkout).expanduser().resolve()
                             )
                         if active_checkout != closing_file:
-                            network_cache_path.unlink(missing_ok=True)
-                            return True
+                            increment_from = cache_data.get(
+                                "increment_from",
+                                "",
+                            )
+                            increment_to = cache_data.get(
+                                "increment_to",
+                                "",
+                            )
+                            if increment_from:
+                                increment_from = str(
+                                    Path(increment_from)
+                                    .expanduser()
+                                    .resolve()
+                                )
+                            if increment_to:
+                                increment_to = str(
+                                    Path(increment_to)
+                                    .expanduser()
+                                    .resolve()
+                                )
+                            if not (
+                                active_checkout == increment_from
+                                and closing_file == increment_to
+                                and increment_to
+                                and Path(increment_to).is_file()
+                            ):
+                                network_cache_path.unlink(missing_ok=True)
+                                return True
 
                     incoming_checklist = cache_data.get(
                         "current_file_checklist",
@@ -1233,45 +1259,58 @@ class FossaDB(ProjectMethods):
                         )
                     active_checkout = artist_data.get("current_file")
                     if active_checkout == increment_to:
-                        network_cache_path.unlink(missing_ok=True)
-                        return True
-                    if active_checkout != increment_from:
+                        increment_from = ""
+                    elif active_checkout != increment_from:
                         raise ValueError(
                             "Incremental save no longer matches the active checkout"
                         )
 
-                    files = database.setdefault("__blender_files__", {})
-                    if not isinstance(files, dict):
-                        raise ValueError(
-                            "Blender file index must be a JSON object"
+                    if increment_from:
+                        files = database.setdefault("__blender_files__", {})
+                        if not isinstance(files, dict):
+                            raise ValueError(
+                                "Blender file index must be a JSON object"
+                            )
+                        old_record = files.get(increment_from, {})
+                        if not isinstance(old_record, dict):
+                            old_record = {}
+                        new_record = dict(old_record)
+                        checklist = cache_data.get(
+                            "current_file_checklist",
+                            {},
                         )
-                    old_record = files.get(increment_from, {})
-                    if not isinstance(old_record, dict):
-                        old_record = {}
-                    new_record = dict(old_record)
-                    checklist = cache_data.get("current_file_checklist", {})
-                    if not isinstance(checklist, dict):
-                        checklist = {}
-                    notes = cache_data.get("current_file_notes", "")
-                    if not isinstance(notes, str):
-                        notes = ""
-                    new_record["checklist"] = dict(checklist)
-                    new_record["notes"] = notes
-                    new_record["version"] = int(
-                        Path(increment_to).stem.rsplit("_", 1)[-1]
-                    ) if Path(increment_to).stem.rsplit("_", 1)[-1].isdigit() else old_record.get("version", 1)
-                    new_record["filepath"] = increment_to
-                    opened_by = new_record.get("last_opened_by_artist", {})
-                    if not isinstance(opened_by, dict):
-                        opened_by = {}
-                    opened_by[artist] = datetime.datetime.now(
-                        datetime.timezone.utc
-                    ).isoformat(timespec="seconds")
-                    new_record["last_opened_by_artist"] = opened_by
-                    files[increment_to] = new_record
-                    artist_data["current_file"] = increment_to
-                    artist_data["current_file_checklist"] = dict(checklist)
-                    artist_data["current_file_notes"] = notes
+                        if not isinstance(checklist, dict):
+                            checklist = {}
+                        notes = cache_data.get("current_file_notes", "")
+                        if not isinstance(notes, str):
+                            notes = ""
+                        new_record["checklist"] = dict(checklist)
+                        new_record["notes"] = notes
+                        version_suffix = Path(
+                            increment_to
+                        ).stem.rsplit("_", 1)[-1]
+                        new_record["version"] = (
+                            int(version_suffix)
+                            if version_suffix.isdigit()
+                            else old_record.get("version", 1)
+                        )
+                        new_record["filepath"] = increment_to
+                        opened_by = new_record.get(
+                            "last_opened_by_artist",
+                            {},
+                        )
+                        if not isinstance(opened_by, dict):
+                            opened_by = {}
+                        opened_by[artist] = datetime.datetime.now(
+                            datetime.timezone.utc
+                        ).isoformat(timespec="seconds")
+                        new_record["last_opened_by_artist"] = opened_by
+                        files[increment_to] = new_record
+                        artist_data["current_file"] = increment_to
+                        artist_data["current_file_checklist"] = dict(
+                            checklist
+                        )
+                        artist_data["current_file_notes"] = notes
 
                 existing_recent_files = artist_data.get("recent_files", [])
                 if not isinstance(existing_recent_files, list):
