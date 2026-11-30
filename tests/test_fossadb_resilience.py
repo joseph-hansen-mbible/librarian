@@ -257,6 +257,39 @@ def _simulate_smb_user(
     )
 
 
+def _increment_smb_lock_counter(
+    lock_path,
+    counter_path,
+    iterations,
+    barrier,
+    result_queue,
+):
+    failures = []
+    barrier.wait(timeout=60)
+    for _ in range(iterations):
+        try:
+            with Path(lock_path).open(mode="a+", encoding="utf-8") as lock_file:
+                file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+                try:
+                    with Path(counter_path).open(
+                        mode="r+",
+                        encoding="utf-8",
+                    ) as counter_file:
+                        value = int(counter_file.read())
+                        time.sleep(0.01)
+                        counter_file.seek(0)
+                        counter_file.write(str(value + 1))
+                        counter_file.truncate()
+                        counter_file.flush()
+                        os.fsync(counter_file.fileno())
+                finally:
+                    file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+        except Exception as error:
+            failures.append(f"{type(error).__name__}: {error}")
+            break
+    result_queue.put(failures)
+
+
 class FossaDBResilienceTests(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
@@ -402,6 +435,51 @@ class FossaDBResilienceTests(unittest.TestCase):
         ) as temporary_path:
             network_path = Path(temporary_path)
             database = FossaDB(network_path)
+            probe_counter_path = network_path / ".fossa-lock-probe"
+            probe_counter_path.write_text("0", encoding="utf-8")
+            probe_users = 4
+            probe_iterations = 20
+            probe_barrier = context.Barrier(probe_users)
+            probe_queue = context.Queue()
+            probe_processes = [
+                context.Process(
+                    target=_increment_smb_lock_counter,
+                    args=(
+                        str(database.lock_file_path),
+                        str(probe_counter_path),
+                        probe_iterations,
+                        probe_barrier,
+                        probe_queue,
+                    ),
+                )
+                for _ in range(probe_users)
+            ]
+            for process in probe_processes:
+                process.start()
+            for process in probe_processes:
+                process.join(timeout=120)
+                if process.is_alive():
+                    process.terminate()
+                    process.join()
+                    self.fail("SMB lock serialization probe timed out")
+                self.assertEqual(process.exitcode, 0)
+            probe_failures = [
+                failure
+                for _ in probe_processes
+                for failure in probe_queue.get(timeout=10)
+            ]
+            probe_queue.close()
+            probe_queue.join_thread()
+            self.assertFalse(
+                probe_failures,
+                f"SMB lock serialization probe errored: {probe_failures}",
+            )
+            self.assertEqual(
+                int(probe_counter_path.read_text(encoding="utf-8")),
+                probe_users * probe_iterations,
+                "SMB advisory locks did not serialize concurrent writes; "
+                "shared database use is unsafe on this volume",
+            )
             self.addCleanup(
                 database.local_database_marker_path.unlink,
                 missing_ok=True,
@@ -533,18 +611,20 @@ class FossaDBResilienceTests(unittest.TestCase):
                 else:
                     self.assertEqual(request["status"], "approved")
                     self.assertEqual(set(request["approvals"]), {"user1", "user2"})
-                self.assertTrue(
-                    all_successful_projects.issubset(
-                        snapshot["__projects__"]
-                    ),
+                missing_projects = all_successful_projects.difference(
+                    snapshot["__projects__"]
+                )
+                self.assertFalse(
+                    missing_projects,
                     f"Successful project writes were lost with "
-                    f"{user_count} users",
+                    f"{user_count} users: {sorted(missing_projects)}",
                 )
                 file_index = snapshot.get("__blender_files__", {})
-                self.assertTrue(
-                    all_successful_files.issubset(file_index),
+                missing_files = all_successful_files.difference(file_index)
+                self.assertFalse(
+                    missing_files,
                     f"Successful file writes were lost with "
-                    f"{user_count} users",
+                    f"{user_count} users: {sorted(missing_files)}",
                 )
                 for filepath in all_successful_files:
                     file_record = snapshot["__blender_files__"][filepath]
@@ -566,12 +646,14 @@ class FossaDBResilienceTests(unittest.TestCase):
                     "smb-baseline",
                     backup_snapshot["__projects__"],
                 )
-                self.assertTrue(
-                    all_successful_projects.issubset(
-                        backup_snapshot["__projects__"]
-                    ),
+                missing_backup_projects = all_successful_projects.difference(
+                    backup_snapshot["__projects__"]
+                )
+                self.assertFalse(
+                    missing_backup_projects,
                     f"Backup missed successful project writes with "
-                    f"{user_count} users",
+                    f"{user_count} users: "
+                    f"{sorted(missing_backup_projects)}",
                 )
                 self.assertTrue(
                     all_successful_files.issubset(
