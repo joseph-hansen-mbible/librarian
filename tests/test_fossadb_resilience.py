@@ -1,3 +1,4 @@
+import errno
 import json
 import multiprocessing
 import os
@@ -8,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from db import file_lock
 from db.fossadb import FossaDB
 
 
@@ -264,6 +266,28 @@ class FossaDBResilienceTests(unittest.TestCase):
     def tearDown(self):
         self.database.local_database_marker_path.unlink(missing_ok=True)
         self.temporary_directory.cleanup()
+
+    @unittest.skipIf(os.name == "nt", "POSIX flock behavior only")
+    def test_posix_file_lock_retries_transient_contention(self):
+        attempts = 0
+
+        def lock_with_contention(file_descriptor, operation):
+            nonlocal attempts
+            attempts += 1
+            if attempts <= 6:
+                raise BlockingIOError(errno.EAGAIN, "lock is contended")
+
+        with (
+            patch(
+                "db.file_lock.fcntl.flock",
+                side_effect=lock_with_contention,
+            ),
+            patch("db.file_lock.time.sleep") as sleep,
+        ):
+            file_lock.flock(1, file_lock.LOCK_EX)
+
+        self.assertEqual(attempts, 7)
+        self.assertEqual(sleep.call_count, 6)
 
     def test_missing_database_is_restored_from_backup(self):
         self.database.SaveProject(
