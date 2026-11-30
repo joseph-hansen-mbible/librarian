@@ -247,7 +247,9 @@ class FossaDB(ProjectMethods):
                     if not self._storage_diagnostic_reported:
                         print(
                             "Fossa database storage diagnostic:",
-                            self.DiagnoseDatabaseStorage(),
+                            self.DiagnoseDatabaseStorage(
+                                self.network_base_path
+                            ),
                             file=sys.stderr,
                         )
                         self._storage_diagnostic_reported = True
@@ -412,64 +414,97 @@ class FossaDB(ProjectMethods):
             lock_path=self.lock_file_path,
         )
 
-    def DiagnoseDatabaseStorage(self):
-        """Return a bounded diagnostic snapshot for network-volume failures."""
+    @staticmethod
+    def DiagnoseDatabaseStorage(network_base_path):
+        """Inspect database and lock state without modifying the network path."""
+        network_base_path = Path(network_base_path).expanduser()
+        database_path = network_base_path / "fossa.db"
+        backup_path = network_base_path / "fossa.db.bak"
+        lock_path = network_base_path / ".fossa.db.lock"
+        exclusive_lock_path = Path(f"{lock_path}.exclusive")
         diagnostic = {
-            "network_path": str(self.network_base_path),
-            "database_path": str(self.database_file_path),
-            "lock_path": str(self.lock_file_path),
-            "network_path_is_dir": self.network_base_path.is_dir(),
-            "database_exists": self.database_file_path.exists(),
-            "database_is_file": self.database_file_path.is_file(),
+            "network_path": str(network_base_path),
+            "read_only": True,
+            "network_path_is_dir": network_base_path.is_dir(),
+            "network_volume_mounted": (
+                FossaDB._MacVolumeIsMounted(str(network_base_path))
+                if sys.platform == "darwin"
+                else "not_checked"
+            ),
+            "database_path": str(database_path),
+            "backup_path": str(backup_path),
+            "lock_path": str(lock_path),
+            "exclusive_lock_path": str(exclusive_lock_path),
+            "remote_smb_handles_visible": False,
         }
+
+        for label, path in (
+            ("database", database_path),
+            ("backup", backup_path),
+            ("lock_file", lock_path),
+        ):
+            try:
+                file_stat = path.stat()
+                diagnostic[f"{label}_exists"] = True
+                diagnostic[f"{label}_size"] = file_stat.st_size
+                diagnostic[f"{label}_modified"] = (
+                    datetime.datetime.fromtimestamp(
+                        file_stat.st_mtime,
+                        datetime.timezone.utc,
+                    ).isoformat()
+                )
+                if label in {"database", "backup"}:
+                    diagnostic[f"{label}_mode"] = oct(
+                        stat.S_IMODE(file_stat.st_mode)
+                    )
+            except FileNotFoundError:
+                diagnostic[f"{label}_exists"] = False
+            except OSError as error:
+                diagnostic[f"{label}_stat_error"] = (
+                    f"{type(error).__name__}: errno={error.errno} {error}"
+                )
+
+        for label, path in (
+            ("database", database_path),
+            ("backup", backup_path),
+        ):
+            try:
+                FossaDB._ReadDatabaseFile(path)
+                diagnostic[f"{label}_json_status"] = "valid object"
+            except FileNotFoundError:
+                diagnostic[f"{label}_json_status"] = "missing"
+            except (OSError, ValueError, UnicodeDecodeError) as error:
+                diagnostic[f"{label}_json_status"] = (
+                    f"{type(error).__name__}: errno={getattr(error, 'errno', None)} "
+                    f"{error}"
+                )
+
         try:
-            database_stat = self.database_file_path.stat()
-            diagnostic.update({
-                "database_size": database_stat.st_size,
-                "database_mode": oct(stat.S_IMODE(database_stat.st_mode)),
-                "database_uid": database_stat.st_uid,
-                "database_gid": database_stat.st_gid,
-            })
-        except OSError as error:
-            diagnostic["database_stat_error"] = (
-                f"{type(error).__name__}: errno={error.errno} {error}"
+            diagnostic["exclusive_lock_exists"] = (
+                exclusive_lock_path.exists()
+            )
+            if diagnostic["exclusive_lock_exists"]:
+                diagnostic["exclusive_lock_owner"] = (
+                    exclusive_lock_path.read_text(encoding="utf-8").strip()
+                )
+        except (OSError, UnicodeDecodeError) as error:
+            diagnostic["exclusive_lock_read_error"] = (
+                f"{type(error).__name__}: errno={getattr(error, 'errno', None)} "
+                f"{error}"
             )
 
         try:
-            with self.database_file_path.open("rb") as file:
-                diagnostic["database_read_bytes"] = len(file.read(4096))
+            diagnostic["temporary_files"] = sorted(
+                path.name
+                for path in network_base_path.iterdir()
+                if path.name.startswith(".fossa.db.")
+                and path.name.endswith(".tmp")
+            )
         except OSError as error:
-            diagnostic["database_read_error"] = (
+            diagnostic["temporary_files_error"] = (
                 f"{type(error).__name__}: errno={error.errno} {error}"
             )
 
-        try:
-            with self._OpenDatabaseLock() as lock_file:
-                self._FlockDatabase(lock_file, file_lock.LOCK_EX)
-                try:
-                    diagnostic["lock_test"] = "ok"
-                finally:
-                    self._FlockDatabase(lock_file, file_lock.LOCK_UN)
-        except OSError as error:
-            diagnostic["lock_test_error"] = (
-                f"{type(error).__name__}: errno={error.errno} {error}"
-            )
-
-        temporary_path = self.database_file_path.with_name(
-            f".fossa.db.{uuid.uuid4().hex}.diagnostic.tmp"
-        )
-        try:
-            with temporary_path.open("x", encoding="utf-8") as file:
-                file.write("{}")
-                file.flush()
-                os.fsync(file.fileno())
-            diagnostic["temporary_write_test"] = "ok"
-        except OSError as error:
-            diagnostic["temporary_write_error"] = (
-                f"{type(error).__name__}: errno={error.errno} {error}"
-            )
-        finally:
-            temporary_path.unlink(missing_ok=True)
         return diagnostic
 
     def _WriteDatabase(self, database):

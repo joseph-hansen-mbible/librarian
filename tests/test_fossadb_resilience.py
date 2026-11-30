@@ -349,6 +349,33 @@ class FossaDBResilienceTests(unittest.TestCase):
         self.database.local_database_marker_path.unlink(missing_ok=True)
         self.temporary_directory.cleanup()
 
+    def test_database_storage_diagnostic_is_read_only(self):
+        exclusive_lock_path = Path(
+            f"{self.database.lock_file_path}.exclusive"
+        )
+        owner_token = "LHLM459774:1234:diagnostic-test\n"
+        exclusive_lock_path.write_text(owner_token, encoding="utf-8")
+        before = {
+            path.name: path.read_bytes()
+            for path in self.network_path.iterdir()
+            if path.is_file()
+        }
+
+        diagnostic = FossaDB.DiagnoseDatabaseStorage(self.network_path)
+
+        after = {
+            path.name: path.read_bytes()
+            for path in self.network_path.iterdir()
+            if path.is_file()
+        }
+        self.assertEqual(after, before)
+        self.assertTrue(diagnostic["read_only"])
+        self.assertEqual(diagnostic["database_json_status"], "valid object")
+        self.assertEqual(diagnostic["backup_json_status"], "valid object")
+        self.assertTrue(diagnostic["exclusive_lock_exists"])
+        self.assertEqual(diagnostic["exclusive_lock_owner"], owner_token.strip())
+        self.assertEqual(diagnostic["temporary_files"], [])
+
     @unittest.skipIf(os.name == "nt", "POSIX flock behavior only")
     def test_posix_file_lock_retries_transient_contention(self):
         attempts = 0

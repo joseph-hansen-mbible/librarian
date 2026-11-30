@@ -1,4 +1,5 @@
 import datetime
+import json
 import os
 import subprocess
 import tkinter as tk
@@ -86,6 +87,64 @@ def _OpenRecordsPopup(ref):
 
     text.insert("1.0", records)
     text.configure(state="disabled")
+
+def _ShowDatabaseDiagnostic(ref):
+    configured_path = ref.network_base_path_variable.get().strip()
+    if not configured_path:
+        messagebox.showerror(
+            "Database Storage Diagnostic",
+            "No network database path is configured.",
+            parent=ref.main_window,
+        )
+        return
+
+    try:
+        diagnostic = fossadb.FossaDB.DiagnoseDatabaseStorage(
+            Path(configured_path).expanduser().resolve()
+        )
+    except (OSError, RuntimeError, ValueError) as error:
+        messagebox.showerror(
+            "Database Storage Diagnostic",
+            f"Could not inspect the configured database path: {error}",
+            parent=ref.main_window,
+        )
+        return
+
+    report = (
+        "READ-ONLY SNAPSHOT\n"
+        "This diagnostic does not change database files or lock markers. "
+        "It cannot see open handles held by other computers; check the SMB "
+        "server for remote handles.\n\n"
+        f"{json.dumps(diagnostic, indent=2, sort_keys=True)}"
+    )
+    popup = tk.Toplevel(ref.main_window)
+    popup.title("Database Storage Diagnostic")
+    popup.geometry("760x520")
+    popup.transient(ref.main_window)
+
+    text_frame = ttk.Frame(popup)
+    text_frame.pack(fill="both", expand=True, padx=10, pady=10)
+    text = tk.Text(text_frame, wrap="word", font=ref.status_font)
+    scrollbar = ttk.Scrollbar(
+        text_frame,
+        orient="vertical",
+        command=text.yview,
+    )
+    text.configure(yscrollcommand=scrollbar.set)
+    text.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+    text.insert("1.0", report)
+    text.configure(state="disabled")
+
+    def copy_report():
+        popup.clipboard_clear()
+        popup.clipboard_append(report)
+
+    ttk.Button(
+        popup,
+        text="Copy Diagnostic",
+        command=copy_report,
+    ).pack(pady=(0, 10))
 
 def _FreeUpStuckWorkers(ref):
     try:
@@ -669,6 +728,10 @@ def FossaMenus(ref):
     tools_menu.add_command(
         label="Open Records",
         command=lambda: _OpenRecordsPopup(ref),
+    )
+    tools_menu.add_command(
+        label="Diagnose Database Storage",
+        command=lambda: _ShowDatabaseDiagnostic(ref),
     )
     tools_menu.add_command(
         label="Free Up Stuck Workers",
