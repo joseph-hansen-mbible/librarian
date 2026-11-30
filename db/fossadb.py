@@ -27,7 +27,7 @@ class FossaDB(ProjectMethods):
     def ResetStrandedCheckouts(self):
         """Discard every artist's current and pending Blender checkout."""
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 cleared_artists = []
@@ -75,7 +75,7 @@ class FossaDB(ProjectMethods):
 
                 return cleared_artists
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def __init__(self, network_base_path):
         self.network_base_path = Path(network_base_path).resolve()
@@ -174,7 +174,7 @@ class FossaDB(ProjectMethods):
 
     def _EnsureDatabaseFile(self):
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 if self.database_file_path.exists():
                     self._ReadDatabase()
@@ -209,7 +209,7 @@ class FossaDB(ProjectMethods):
                     self._ReportFailure(message)
                     self._WriteDatabase({})
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     @staticmethod
     def _ReadDatabaseFile(database_path):
@@ -359,11 +359,11 @@ class FossaDB(ProjectMethods):
         for attempt in range(5):
             try:
                 with self._OpenDatabaseLock() as lock_file:
-                    file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+                    self._FlockDatabase(lock_file, file_lock.LOCK_EX)
                     try:
                         return self._ReadDatabase()
                     finally:
-                        file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                        self._FlockDatabase(lock_file, file_lock.LOCK_UN)
             except OSError as error:
                 last_error = error
                 if attempt < 4:
@@ -380,6 +380,13 @@ class FossaDB(ProjectMethods):
                 if attempt < 4:
                     time.sleep((attempt + 1) * 0.05)
         raise last_error
+
+    def _FlockDatabase(self, lock_file, operation):
+        return file_lock.flock(
+            lock_file.fileno(),
+            operation,
+            lock_path=self.lock_file_path,
+        )
 
     def DiagnoseDatabaseStorage(self):
         """Return a bounded diagnostic snapshot for network-volume failures."""
@@ -414,11 +421,11 @@ class FossaDB(ProjectMethods):
 
         try:
             with self._OpenDatabaseLock() as lock_file:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+                self._FlockDatabase(lock_file, file_lock.LOCK_EX)
                 try:
                     diagnostic["lock_test"] = "ok"
                 finally:
-                    file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                    self._FlockDatabase(lock_file, file_lock.LOCK_UN)
         except OSError as error:
             diagnostic["lock_test_error"] = (
                 f"{type(error).__name__}: errno={error.errno} {error}"
@@ -591,7 +598,7 @@ class FossaDB(ProjectMethods):
         requested_path = str(Path(filepath).expanduser().resolve())
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 artist_data = database.get(artist, {})
@@ -640,14 +647,14 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return requested_path
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def ClearBlenderFileCreationPending(self, artist, filepath):
         artist = str(artist)
         requested_path = str(Path(filepath).expanduser().resolve())
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 artist_data = database.get(artist)
@@ -659,7 +666,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def UpdateBlenderFileChecklist(self, artist, filepath, checklist):
         artist = str(artist)
@@ -677,7 +684,7 @@ class FossaDB(ProjectMethods):
             )
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 files = database.setdefault("__blender_files__", {})
@@ -698,7 +705,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def _MakeBlenderFileSSOTLocked(self, database, filepath):
         requested_path = str(Path(filepath).expanduser().resolve())
@@ -762,7 +769,7 @@ class FossaDB(ProjectMethods):
         artist = str(artist)
         requested_path = str(Path(filepath).expanduser().resolve())
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 target_path = self._MakeBlenderFileSSOTLocked(
@@ -772,7 +779,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return target_path
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def UpdateBlenderFileNotes(self, artist, filepath, notes):
         artist = str(artist)
@@ -783,7 +790,7 @@ class FossaDB(ProjectMethods):
             raise ValueError("Blender file notes must be text")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 files = database.setdefault("__blender_files__", {})
@@ -804,7 +811,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def RequestSSOTUnlock(self, artist, filepath):
         artist = str(artist)
@@ -813,7 +820,7 @@ class FossaDB(ProjectMethods):
             raise ValueError("Artist must not be empty")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 artist_data = database.get(artist)
@@ -847,7 +854,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def RejectSSOTUnlock(self, artist, filepath, reviewer):
         artist = str(artist)
@@ -859,7 +866,7 @@ class FossaDB(ProjectMethods):
             raise ValueError("The checked-out artist cannot reject their own unlock")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 files = database.setdefault("__blender_files__", {})
@@ -904,7 +911,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def ApproveSSOTUnlock(self, artist, filepath, reviewer):
         artist = str(artist)
@@ -916,7 +923,7 @@ class FossaDB(ProjectMethods):
             raise ValueError("The checked-out artist cannot approve their own unlock")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 files = database.setdefault("__blender_files__", {})
@@ -972,7 +979,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return approval_count
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def RecordBlenderFileUse(self, artist, filepath, metadata):
         artist = str(artist)
@@ -988,7 +995,7 @@ class FossaDB(ProjectMethods):
         )
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 files = database.setdefault("__blender_files__", {})
@@ -1013,7 +1020,7 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return opened_at
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def _TryReserveBlenderFile(
         self,
@@ -1031,9 +1038,7 @@ class FossaDB(ProjectMethods):
         with self._OpenDatabaseLock() as lock_file:
             for attempt in range(5):
                 try:
-                    file_lock.flock(
-                        lock_file.fileno(), file_lock.LOCK_EX
-                    )
+                    self._FlockDatabase(lock_file, file_lock.LOCK_EX)
                     break
                 except BlockingIOError:
                     if attempt == 4:
@@ -1111,15 +1116,13 @@ class FossaDB(ProjectMethods):
                 self._WriteDatabase(database)
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def _TryUpdateFromNetworkCache(self, artist, network_cache_path):
         network_cache_path = Path(network_cache_path)
         with self._OpenDatabaseLock() as lock_file:
             try:
-                file_lock.flock(
-                    lock_file.fileno(), file_lock.LOCK_EX | file_lock.LOCK_NB
-                )
+                self._FlockDatabase(lock_file, file_lock.LOCK_EX | file_lock.LOCK_NB)
             except BlockingIOError:
                 return False
 
@@ -1350,4 +1353,4 @@ class FossaDB(ProjectMethods):
                 network_cache_path.unlink()
                 return True
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)

@@ -257,7 +257,7 @@ def _simulate_smb_user(
     )
 
 
-def _increment_smb_lock_counter(
+def _increment_atomic_lock_counter(
     lock_path,
     counter_path,
     iterations,
@@ -269,7 +269,11 @@ def _increment_smb_lock_counter(
     for _ in range(iterations):
         try:
             with Path(lock_path).open(mode="a+", encoding="utf-8") as lock_file:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+                file_lock.flock(
+                    lock_file.fileno(),
+                    file_lock.LOCK_EX,
+                    lock_path=lock_path,
+                )
                 try:
                     with Path(counter_path).open(
                         mode="r+",
@@ -283,7 +287,11 @@ def _increment_smb_lock_counter(
                         counter_file.flush()
                         os.fsync(counter_file.fileno())
                 finally:
-                    file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                    file_lock.flock(
+                        lock_file.fileno(),
+                        file_lock.LOCK_UN,
+                        lock_path=lock_path,
+                    )
         except Exception as error:
             failures.append(f"{type(error).__name__}: {error}")
             break
@@ -321,6 +329,89 @@ class FossaDBResilienceTests(unittest.TestCase):
 
         self.assertEqual(attempts, 7)
         self.assertEqual(sleep.call_count, 6)
+
+    def test_atomic_create_lock_is_exclusive_and_released(self):
+        lock_path = self.network_path / ".fossa.db.lock"
+        first_handle = lock_path.open(mode="a+", encoding="utf-8")
+        second_handle = lock_path.open(mode="a+", encoding="utf-8")
+        try:
+            file_lock.flock(
+                first_handle.fileno(),
+                file_lock.LOCK_EX,
+                lock_path=lock_path,
+            )
+            with self.assertRaises(BlockingIOError):
+                file_lock.flock(
+                    second_handle.fileno(),
+                    file_lock.LOCK_EX | file_lock.LOCK_NB,
+                    lock_path=lock_path,
+                )
+
+            file_lock.flock(
+                first_handle.fileno(),
+                file_lock.LOCK_UN,
+                lock_path=lock_path,
+            )
+            file_lock.flock(
+                second_handle.fileno(),
+                file_lock.LOCK_EX | file_lock.LOCK_NB,
+                lock_path=lock_path,
+            )
+            file_lock.flock(
+                second_handle.fileno(),
+                file_lock.LOCK_UN,
+                lock_path=lock_path,
+            )
+        finally:
+            first_handle.close()
+            second_handle.close()
+
+        self.assertFalse(Path(f"{lock_path}.exclusive").exists())
+
+    def test_atomic_create_lock_serializes_process_writes(self):
+        context = multiprocessing.get_context("spawn")
+        lock_path = self.network_path / ".atomic-process-probe.lock"
+        counter_path = self.network_path / ".atomic-process-probe.counter"
+        counter_path.write_text("0", encoding="utf-8")
+        users = 4
+        iterations = 10
+        barrier = context.Barrier(users)
+        result_queue = context.Queue()
+        processes = [
+            context.Process(
+                target=_increment_atomic_lock_counter,
+                args=(
+                    str(lock_path),
+                    str(counter_path),
+                    iterations,
+                    barrier,
+                    result_queue,
+                ),
+            )
+            for _ in range(users)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=60)
+            if process.is_alive():
+                process.terminate()
+                process.join()
+                self.fail("Atomic-create lock process probe timed out")
+            self.assertEqual(process.exitcode, 0)
+        failures = [
+            failure
+            for _ in processes
+            for failure in result_queue.get(timeout=10)
+        ]
+        result_queue.close()
+        result_queue.join_thread()
+
+        self.assertFalse(failures, failures)
+        self.assertEqual(
+            int(counter_path.read_text(encoding="utf-8")),
+            users * iterations,
+        )
 
     def test_missing_database_is_restored_from_backup(self):
         self.database.SaveProject(
@@ -405,7 +496,9 @@ class FossaDBResilienceTests(unittest.TestCase):
         with (
             patch("db.fossadb.sys.platform", "darwin"),
             patch.object(FossaDB, "_MacVolumeIsMounted", return_value=False),
+            patch("db.fossadb.PlatformDirs") as platform_dirs,
         ):
+            platform_dirs.return_value.user_data_path = self.network_path
             with self.assertRaises(FileNotFoundError):
                 FossaDB(unavailable_path)
 
@@ -443,7 +536,7 @@ class FossaDBResilienceTests(unittest.TestCase):
             probe_queue = context.Queue()
             probe_processes = [
                 context.Process(
-                    target=_increment_smb_lock_counter,
+                    target=_increment_atomic_lock_counter,
                     args=(
                         str(database.lock_file_path),
                         str(probe_counter_path),
@@ -477,7 +570,7 @@ class FossaDBResilienceTests(unittest.TestCase):
             self.assertEqual(
                 int(probe_counter_path.read_text(encoding="utf-8")),
                 probe_users * probe_iterations,
-                "SMB advisory locks did not serialize concurrent writes; "
+                "SMB exclusive-create locks did not serialize writes; "
                 "shared database use is unsafe on this volume",
             )
             self.addCleanup(

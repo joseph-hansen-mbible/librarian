@@ -79,7 +79,7 @@ class ProjectMethods:
         ProjectStructure.ValidateProjectCode(project_code, allow_empty=False)
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 projects = database.setdefault(self.PROJECTS_KEY, {})
@@ -100,7 +100,7 @@ class ProjectMethods:
                 }
                 self._WriteDatabase(database)
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     @classmethod
     def _ValidateProjectStructure(cls, structure):
@@ -144,7 +144,7 @@ class ProjectMethods:
         )
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 projects = database.get(self.PROJECTS_KEY, {})
@@ -207,7 +207,7 @@ class ProjectMethods:
                 self._WriteDatabase(database)
                 return request_id
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def GetPendingProjectStructureChanges(self):
         database = self.GetDatabaseSnapshot()
@@ -313,7 +313,7 @@ class ProjectMethods:
             raise ValueError("Invalid project change resolution")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 projects = database.get(self.PROJECTS_KEY, {})
@@ -391,7 +391,7 @@ class ProjectMethods:
                 self._WriteDatabase(database)
                 return status
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def WithdrawProjectStructureChange(self, project_id, request_id, requester):
         if any(
@@ -401,7 +401,7 @@ class ProjectMethods:
             raise ValueError("Project, request, and requester IDs must be non-empty")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 projects = database.get(self.PROJECTS_KEY, {})
@@ -431,7 +431,7 @@ class ProjectMethods:
                 self._WriteDatabase(database)
                 return "withdrawn"
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
 
     def AcknowledgeProjectStructureChange(self, project_id, request_id, requester):
         if any(
@@ -441,7 +441,7 @@ class ProjectMethods:
             raise ValueError("Project, request, and requester IDs must be non-empty")
 
         with self._OpenDatabaseLock() as lock_file:
-            file_lock.flock(lock_file.fileno(), file_lock.LOCK_EX)
+            self._FlockDatabase(lock_file, file_lock.LOCK_EX)
             try:
                 database = self._ReadDatabase()
                 projects = database.get(self.PROJECTS_KEY, {})
@@ -461,4 +461,4 @@ class ProjectMethods:
                 request["acknowledged"] = True
                 self._WriteDatabase(database)
             finally:
-                file_lock.flock(lock_file.fileno(), file_lock.LOCK_UN)
+                self._FlockDatabase(lock_file, file_lock.LOCK_UN)
