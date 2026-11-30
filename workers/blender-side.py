@@ -29,6 +29,7 @@ STATE = {
     "last_database_target": "",
     "panel_sync_guard": False,
     "atexit_checkin_registered": False,
+    "waiting_for_increment_target": "",
 }
 
 
@@ -216,6 +217,8 @@ def write_cache(
     increment_from=None,
     increment_to=None,
     closing_file=None,
+    panel_sync_pending=None,
+    panel_sync_target=None,
 ):
     if STATE["closing"] and blender_open:
         write_log("Ignoring open cache write while Blender close is in progress")
@@ -262,6 +265,22 @@ def write_cache(
         closing_file = existing.get("closing_file", "") if not blender_open else ""
     if not isinstance(closing_file, str):
         closing_file = ""
+    if panel_sync_pending is None:
+        panel_sync_pending = existing.get("panel_sync_pending", False)
+    if not isinstance(panel_sync_pending, bool):
+        panel_sync_pending = False
+    if panel_sync_target is None:
+        panel_sync_target = existing.get("panel_sync_target", "")
+    if not isinstance(panel_sync_target, str):
+        panel_sync_target = ""
+    if panel_sync_pending and not panel_sync_target:
+        panel_sync_target = (
+            str(current_file)
+            if current_file
+            else str(existing.get("current_file", ""))
+        )
+    if not panel_sync_pending:
+        panel_sync_target = ""
 
     data = {
         "revision": revision,
@@ -275,6 +294,8 @@ def write_cache(
         "increment_from": str(increment_from or ""),
         "increment_to": str(increment_to or ""),
         "closing_file": closing_file,
+        "panel_sync_pending": panel_sync_pending,
+        "panel_sync_target": panel_sync_target,
     }
 
     cache_path = Path(cache_path)
@@ -355,6 +376,37 @@ def database_target(database):
     if isinstance(pending_file, str) and pending_file:
         return normalized_blender_path(pending_file), "pending"
     return "", ""
+
+
+def panel_data_for_database_sync(cache, target_file, checklist, notes):
+    cached_checklist = cache.get("current_file_checklist", {})
+    if not isinstance(cached_checklist, dict):
+        cached_checklist = {}
+    cached_notes = cache.get("current_file_notes", "")
+    if not isinstance(cached_notes, str):
+        cached_notes = ""
+
+    pending_target = normalized_blender_path(
+        cache.get("panel_sync_target", "")
+    )
+    normalized_target = normalized_blender_path(target_file)
+    same_target = pending_target == normalized_target
+    if not same_target:
+        same_target = (
+            normalized_blender_path(cache.get("increment_from", ""))
+            == normalized_target
+            and normalized_blender_path(cache.get("increment_to", ""))
+            == pending_target
+        )
+
+    pending = (
+        cache.get("panel_sync_pending") is True
+        and same_target
+        and (cached_checklist != checklist or cached_notes != notes)
+    )
+    if pending:
+        return cached_checklist, cached_notes, True
+    return checklist, notes, False
 
 
 def increment_blend_path(filepath):
@@ -453,6 +505,8 @@ def write_panel_to_cache():
         unlock_requested=cache.get("unlock_ssot_request", False),
         unlock_count=cache.get("ssot_unlock_count", 0),
         notes=notes,
+        panel_sync_pending=True,
+        panel_sync_target=active_file,
     )
 
 
@@ -549,9 +603,16 @@ def sync_panel_from_database():
     if not isinstance(notes, str):
         notes = ""
 
+    checklist, notes, panel_sync_pending = panel_data_for_database_sync(
+        cache,
+        target_file,
+        checklist,
+        notes,
+    )
     cache_changed = (
         cache.get("current_file_checklist") != checklist
         or cache.get("current_file_notes") != notes
+        or cache.get("panel_sync_pending") is not panel_sync_pending
     )
     if cache_changed:
         write_cache(
@@ -562,7 +623,16 @@ def sync_panel_from_database():
             unlock_requested=cache.get("unlock_ssot_request", False),
             unlock_count=cache.get("ssot_unlock_count", 0),
             notes=notes,
+            panel_sync_pending=panel_sync_pending,
+            panel_sync_target=(
+                cache.get("panel_sync_target", "")
+                if panel_sync_pending
+                else ""
+            ),
         )
+    if panel_sync_pending:
+        sync_panel_from_cache()
+        return
     sync_panel_from_cache()
 
 
@@ -641,6 +711,24 @@ def fossa_checkout(dummy=None):
         return None
 
     cache = read_cache()
+    if (
+        active_file
+        and active_file != target_file
+        and normalized_blender_path(cache.get("current_file", ""))
+        == active_file
+        and normalized_blender_path(cache.get("increment_from", ""))
+        == target_file
+        and normalized_blender_path(cache.get("increment_to", ""))
+        == active_file
+    ):
+        if STATE["waiting_for_increment_target"] != active_file:
+            write_log(
+                "Waiting for database to acknowledge Blender increment "
+                f"target={active_file!r} source={target_file!r}"
+            )
+            STATE["waiting_for_increment_target"] = active_file
+        return retry_checkout()
+    STATE["waiting_for_increment_target"] = ""
     if (
         STATE["closing"]
         and not active_file
@@ -736,6 +824,12 @@ def sync_cache_from_database(target_file, artist_data, file_metadata):
     )
     if not isinstance(notes, str):
         notes = ""
+    checklist, notes, panel_sync_pending = panel_data_for_database_sync(
+        cache,
+        target_file,
+        checklist,
+        notes,
+    )
     unlock_count = file_metadata.get(
         "unlock_approvals",
         artist_data.get("ssot_unlock_count", 0),
@@ -753,6 +847,12 @@ def sync_cache_from_database(target_file, artist_data, file_metadata):
         ),
         unlock_count=unlock_count,
         notes=notes,
+        panel_sync_pending=panel_sync_pending,
+        panel_sync_target=(
+            cache.get("panel_sync_target", "")
+            if panel_sync_pending
+            else ""
+        ),
     )
 
 
@@ -977,6 +1077,11 @@ def fossa_save_post(dummy=None):
         cache.get("recent_files", []),
         active_file,
     )
+    panel_sync_pending = (
+        cache.get("panel_sync_pending") is True
+        or cache.get("current_file_checklist", {}) != checklist
+        or cache.get("current_file_notes", "") != notes
+    )
     write_cache(
         active_file,
         blender_open=True,
@@ -987,6 +1092,8 @@ def fossa_save_post(dummy=None):
         notes=notes,
         increment_from=increment_from,
         increment_to=increment_to,
+        panel_sync_pending=panel_sync_pending,
+        panel_sync_target=active_file if panel_sync_pending else "",
     )
     STATE["session_opened"] = True
     STATE["closing"] = False

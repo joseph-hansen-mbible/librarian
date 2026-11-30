@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from db.fossadb import FossaDB
+from workers.blender_session import BlenderSessionMonitor
 from workers.platform_dirs import PlatformDirs
 
 
@@ -411,6 +412,122 @@ class BlenderLifecycleTests(unittest.TestCase):
             record = snapshot["__blender_files__"][str(harness.base_file)]
             self.assertEqual(record["checklist"], {"Rig complete": True})
             self.assertEqual(record["notes"], "Saved on check-in")
+
+    def test_local_panel_edits_survive_database_sync_until_acknowledged(self):
+        with _blender_harness() as harness:
+            module = harness.module
+            scene = module.bpy.context.scene
+            scene.fossa_checklist_items[0].checked = True
+            scene.fossa_notes = "Locally edited notes"
+            module.write_panel_to_cache()
+
+            cache = json.loads(harness.cache_path.read_text(encoding="utf-8"))
+            self.assertTrue(cache["panel_sync_pending"])
+            self.assertEqual(cache["panel_sync_target"], str(harness.base_file))
+
+            module.fossa_checkout()
+            module.sync_panel_from_database()
+
+            cache = json.loads(harness.cache_path.read_text(encoding="utf-8"))
+            self.assertTrue(cache["panel_sync_pending"])
+            self.assertEqual(
+                cache["current_file_checklist"],
+                {"Rig complete": True},
+            )
+            self.assertEqual(
+                cache["current_file_notes"],
+                "Locally edited notes",
+            )
+            self.assertTrue(scene.fossa_checklist_items[0].checked)
+            self.assertEqual(scene.fossa_notes, "Locally edited notes")
+
+            self.assertTrue(module.fossa_checkin())
+            cache = json.loads(harness.cache_path.read_text(encoding="utf-8"))
+            self.assertFalse(cache["blender_open"])
+            self.assertTrue(cache["panel_sync_pending"])
+            module.STATE["closing"] = False
+            module.STATE["session_opened"] = False
+            module.fossa_checkout()
+            module.sync_panel_from_database()
+
+            cache = json.loads(harness.cache_path.read_text(encoding="utf-8"))
+            self.assertTrue(cache["blender_open"])
+            self.assertTrue(cache["panel_sync_pending"])
+            self.assertEqual(
+                cache["current_file_checklist"],
+                {"Rig complete": True},
+            )
+            self.assertEqual(scene.fossa_notes, "Locally edited notes")
+
+            self.assertTrue(self._forward_cache_to_database(harness))
+            module.sync_panel_from_database()
+
+            cache = json.loads(harness.cache_path.read_text(encoding="utf-8"))
+            self.assertFalse(cache["panel_sync_pending"])
+            snapshot = harness.database.GetDatabaseSnapshot()
+            record = snapshot["__blender_files__"][str(harness.base_file)]
+            self.assertEqual(record["checklist"], {"Rig complete": True})
+            self.assertEqual(record["notes"], "Locally edited notes")
+
+    def test_checkout_waits_for_database_to_acknowledge_increment(self):
+        with _blender_harness() as harness:
+            version_two = self._save_as_version(harness, 2)
+            open_mainfile = harness.module.bpy.ops.wm.open_mainfile
+            with patch.object(
+                harness.module.bpy.ops.wm,
+                "open_mainfile",
+                wraps=open_mainfile,
+            ) as open_mock:
+                harness.module.fossa_checkout()
+
+            open_mock.assert_not_called()
+            self.assertEqual(
+                harness.module.STATE["waiting_for_increment_target"],
+                str(version_two),
+            )
+
+    def test_session_monitor_commits_increment_and_checklist_while_blender_is_open(
+        self,
+    ):
+        with _blender_harness() as harness:
+            version_two = harness.base_file.with_name("Rig_wip_02.blend")
+            version_two.write_bytes(b"version 2")
+            module = harness.module
+            module.write_cache(
+                str(version_two),
+                blender_open=True,
+                recent_files=[
+                    str(harness.base_file),
+                    str(version_two),
+                ],
+                checklist={"Rig complete": True},
+                notes="Live edit",
+                increment_from=str(harness.base_file),
+                increment_to=str(version_two),
+            )
+
+            monitor = BlenderSessionMonitor(
+                harness.artist,
+                harness.network_path,
+                harness.database,
+                harness.cache_path,
+            )
+            monitor._Schedule = lambda _delay: None
+            monitor._Poll()
+
+            snapshot = harness.database.GetDatabaseSnapshot()
+            artist_data = snapshot[harness.artist]
+            self.assertEqual(artist_data["current_file"], str(version_two))
+            self.assertTrue(artist_data["blender_open"])
+            self.assertEqual(
+                snapshot["__blender_files__"][str(version_two)]["checklist"],
+                {"Rig complete": True},
+            )
+            self.assertEqual(
+                snapshot["__blender_files__"][str(version_two)]["notes"],
+                "Live edit",
+            )
+            monitor.Stop()
 
     def test_ignored_non_fossa_checkin_does_not_leave_session_closing(self):
         with _blender_harness() as harness:

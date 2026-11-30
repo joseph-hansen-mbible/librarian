@@ -230,6 +230,8 @@ class BlenderSessionMonitor:
             increment_from=cache_data.get("increment_from", ""),
             increment_to=cache_data.get("increment_to", ""),
             closing_file=cache_data.get("closing_file", ""),
+            revision=cache_data["revision"],
+            blender_open=cache_data["blender_open"],
         )
 
         from workers.core import FossaWorker

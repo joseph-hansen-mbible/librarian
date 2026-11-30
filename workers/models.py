@@ -49,6 +49,8 @@ class LocalCacheData:
         increment_from="",
         increment_to="",
         closing_file="",
+        revision=None,
+        blender_open=None,
     ):
         self.current_file = current_file
         self.recent_files = recent_files if recent_files is not None else []
@@ -63,3 +65,5 @@ class LocalCacheData:
         self.increment_from = increment_from
         self.increment_to = increment_to
         self.closing_file = closing_file
+        self.revision = revision
+        self.blender_open = blender_open

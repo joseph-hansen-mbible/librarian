@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 from db import file_lock
 from db.fossadb import FossaDB
+from workers.core import FossaWorker
+from workers.models import LFRoles
 
 
 def _simulate_user(network_path, artist, request_id, barrier):
@@ -375,6 +377,78 @@ class FossaDBResilienceTests(unittest.TestCase):
         self.assertTrue(diagnostic["exclusive_lock_exists"])
         self.assertEqual(diagnostic["exclusive_lock_owner"], owner_token.strip())
         self.assertEqual(diagnostic["temporary_files"], [])
+
+    def test_legacy_network_cache_without_revision_or_open_flag_is_migrated(self):
+        artist = "Legacy Blender Artist"
+        filepath = self.network_path / "LegacyRig_wip_01.blend"
+        filepath.write_bytes(b"test blend file")
+        filepath_string = str(filepath.resolve())
+        self.assertTrue(
+            self.database.CanCheckOutBlenderFile(artist, filepath_string)
+        )
+        self.database.RecordBlenderFileUse(
+            artist,
+            filepath_string,
+            {"project_name": "Legacy Rig", "version": 1},
+        )
+
+        network_cache_path = self.network_path / "fossa" / "cache.flf"
+        network_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        network_cache_path.write_text(
+            json.dumps(
+                {
+                    "current_file": filepath_string,
+                    "recent_files": [filepath_string],
+                    "current_file_checklist": {"Approved": True},
+                    "unlock_ssot_request": False,
+                    "ssot_unlock_count": 0,
+                    "current_file_notes": "Saved while Blender was open",
+                    "increment_from": "",
+                    "increment_to": "",
+                    "closing_file": "",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertTrue(
+            self.database.TryUpdateFromNetworkCache(
+                artist,
+                network_cache_path,
+            )
+        )
+        snapshot = self.database.GetDatabaseSnapshot()
+        artist_data = snapshot[artist]
+        self.assertEqual(artist_data["current_file"], filepath_string)
+        self.assertTrue(artist_data["blender_open"])
+        self.assertGreaterEqual(artist_data["revision"], 1)
+        record = snapshot["__blender_files__"][filepath_string]
+        self.assertEqual(record["checklist"], {"Approved": True})
+        self.assertEqual(
+            record["notes"],
+            "Saved while Blender was open",
+        )
+
+    def test_worker_checkout_cache_includes_revision_and_open_state(self):
+        artist = "Cache Worker Artist"
+        filepath = self.network_path / "WorkerRig_wip_01.blend"
+        filepath.write_bytes(b"test blend file")
+        app_data = self.network_path / "app-data"
+
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(app_data)}):
+            worker = FossaWorker(
+                LFRoles.CACHING,
+                self.network_path,
+                artist,
+                self.database,
+            )
+            self.assertTrue(worker.CheckOutBlenderFile(filepath))
+
+        artist_data = self.database.GetDatabaseSnapshot()[artist]
+        self.assertEqual(artist_data["current_file"], str(filepath.resolve()))
+        self.assertTrue(artist_data["blender_open"])
+        self.assertIsInstance(artist_data["revision"], int)
+        self.assertGreaterEqual(artist_data["revision"], 1)
 
     @unittest.skipIf(os.name == "nt", "POSIX flock behavior only")
     def test_posix_file_lock_retries_transient_contention(self):

@@ -1201,8 +1201,22 @@ class FossaDB(ProjectMethods):
                     or isinstance(cache_revision, bool)
                     or cache_revision < 0
                 ):
-                    raise ValueError(
-                        "Network cache revision must be a non-negative integer"
+                    if "revision" in cache_data:
+                        raise ValueError(
+                            "Network cache revision must be a non-negative integer"
+                        )
+                    existing_revision = artist_data.get("revision", 0)
+                    if (
+                        not isinstance(existing_revision, int)
+                        or isinstance(existing_revision, bool)
+                        or existing_revision < 0
+                    ):
+                        existing_revision = 0
+                    cache_revision = existing_revision + 1
+                    cache_data["revision"] = cache_revision
+                if "blender_open" not in cache_data:
+                    cache_data["blender_open"] = bool(
+                        cache_data.get("current_file")
                     )
                 existing_revision = artist_data.get("revision")
                 if (

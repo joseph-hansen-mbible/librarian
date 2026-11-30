@@ -258,6 +258,29 @@ class CacheWorkerMethods:
         )
         write_completed = False
         try:
+            revision = self.local_cache_data.revision
+            if (
+                not isinstance(revision, int)
+                or isinstance(revision, bool)
+                or revision < 0
+            ):
+                database = self.fossa_db.GetDatabaseSnapshot()
+                artist_data = database.get(str(self.artist), {})
+                if not isinstance(artist_data, dict):
+                    artist_data = {}
+                existing_revision = artist_data.get("revision", 0)
+                if (
+                    not isinstance(existing_revision, int)
+                    or isinstance(existing_revision, bool)
+                    or existing_revision < 0
+                ):
+                    existing_revision = 0
+                self.local_cache_data.revision = existing_revision + 1
+            if self.local_cache_data.blender_open is None:
+                self.local_cache_data.blender_open = bool(
+                    self.local_cache_data.current_file
+                )
+
             with temporary_path.open(mode="w", encoding="utf-8") as file:
                 json.dump(vars(self.local_cache_data), file)
             os.replace(temporary_path, self.cache_file_path)
