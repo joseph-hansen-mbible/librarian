@@ -3,10 +3,12 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from db import file_lock
@@ -298,6 +300,45 @@ def _increment_atomic_lock_counter(
     result_queue.put(failures)
 
 
+def _remove_smb_test_directory(path):
+    last_error = None
+    for attempt in range(10):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            if error.errno not in (errno.EBUSY, errno.ENOTEMPTY):
+                raise
+            last_error = error
+            time.sleep(min(0.1 * (attempt + 1), 0.5))
+    raise last_error
+
+
+@contextmanager
+def _smb_test_temporary_directory(shared_root):
+    path = Path(
+        tempfile.mkdtemp(
+            prefix=".fossa-db-multiuser-",
+            dir=shared_root,
+        )
+    )
+    try:
+        yield path
+    except BaseException:
+        try:
+            _remove_smb_test_directory(path)
+        except OSError as error:
+            print(
+                f"Could not clean SMB test directory {path}: {error}",
+                file=sys.stderr,
+            )
+        raise
+    else:
+        _remove_smb_test_directory(path)
+
+
 class FossaDBResilienceTests(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
@@ -522,11 +563,8 @@ class FossaDBResilienceTests(unittest.TestCase):
         )
 
         context = multiprocessing.get_context("spawn")
-        with tempfile.TemporaryDirectory(
-            prefix=".fossa-db-multiuser-",
-            dir=shared_root,
-        ) as temporary_path:
-            network_path = Path(temporary_path)
+        with _smb_test_temporary_directory(shared_root) as temporary_path:
+            network_path = temporary_path
             database = FossaDB(network_path)
             probe_counter_path = network_path / ".fossa-lock-probe"
             probe_counter_path.write_text("0", encoding="utf-8")
