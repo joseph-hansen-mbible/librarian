@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
@@ -158,6 +159,102 @@ def _simulate_rejection_and_file_workflows(
     result_queue.put((artist, shared_checkout, personal_checkout, rejection))
 
 
+def _simulate_smb_user(
+    network_path,
+    run_number,
+    artist,
+    approval_project_id,
+    request_id,
+    barrier,
+    result_queue,
+):
+    successful_projects = []
+    successful_files = []
+    successful_approvals = []
+    failed_operations = []
+    barrier.wait(timeout=120)
+    try:
+        database = FossaDB(network_path)
+    except OSError as error:
+        result_queue.put(
+            (
+                artist,
+                successful_projects,
+                successful_files,
+                successful_approvals,
+                [str(error)],
+            )
+        )
+        return
+
+    for index in range(4):
+        project_id = f"users-{run_number}-{artist}-{index}"
+        try:
+            database.SaveProject(
+                project_id,
+                f"{artist.title()} Project {index}",
+                "Active",
+                network_path,
+                "MAC",
+            )
+        except OSError as error:
+            failed_operations.append(f"project {project_id}: {error}")
+        else:
+            successful_projects.append(project_id)
+
+    filepath = str(Path(network_path) / f"{run_number}-{artist}.blend")
+    try:
+        if not database.CanCheckOutBlenderFile(artist, filepath):
+            raise OSError(f"{artist} could not check out {filepath}")
+        database.RecordBlenderFileUse(
+            artist,
+            filepath,
+            {
+                "project_name": f"{run_number}-{artist}",
+                "version": 1,
+            },
+        )
+        database.UpdateBlenderFileChecklist(
+            artist,
+            filepath,
+            {"checked in": True},
+        )
+        _check_in(
+            database,
+            network_path,
+            artist,
+            filepath,
+            f"smb-{run_number}",
+        )
+    except OSError as error:
+        failed_operations.append(f"checkout/check-in {filepath}: {error}")
+    else:
+        successful_files.append(filepath)
+
+    if artist in {"user1", "user2"}:
+        try:
+            status = database.ResolveProjectStructureChange(
+                approval_project_id,
+                request_id,
+                artist,
+                True,
+            )
+        except OSError as error:
+            failed_operations.append(f"approval {approval_project_id}: {error}")
+        else:
+            successful_approvals.append((approval_project_id, status))
+
+    result_queue.put(
+        (
+            artist,
+            successful_projects,
+            successful_files,
+            successful_approvals,
+            failed_operations,
+        )
+    )
+
+
 class FossaDBResilienceTests(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
@@ -256,6 +353,224 @@ class FossaDBResilienceTests(unittest.TestCase):
                 FossaDB(unavailable_path)
 
         self.assertFalse((unavailable_path / "fossa.db").exists())
+
+    def test_macos_smb_volume_supports_one_through_five_concurrent_users(self):
+        """Use a disposable database on the SMB volume, never the live one."""
+        if sys.platform != "darwin":
+            self.skipTest("SMB volume stress test requires macOS")
+        shared_root_value = os.environ.get("FOSSA_SMB_TEST_ROOT")
+        if not shared_root_value:
+            self.skipTest(
+                "Set FOSSA_SMB_TEST_ROOT to a mounted SMB share to run this test"
+            )
+
+        shared_root = Path(shared_root_value).expanduser().resolve()
+        self.assertTrue(shared_root.is_dir(), shared_root)
+        self.assertTrue(
+            FossaDB._MacVolumeIsMounted(str(shared_root)),
+            f"Not mounted under /Volumes: {shared_root}",
+        )
+
+        context = multiprocessing.get_context("spawn")
+        with tempfile.TemporaryDirectory(
+            prefix=".fossa-db-multiuser-",
+            dir=shared_root,
+        ) as temporary_path:
+            network_path = Path(temporary_path)
+            database = FossaDB(network_path)
+            self.addCleanup(
+                database.local_database_marker_path.unlink,
+                missing_ok=True,
+            )
+            database.SaveProject(
+                "smb-baseline",
+                "SMB Baseline",
+                "Active",
+                str(network_path),
+                "MAC",
+            )
+            all_successful_projects = set()
+            all_successful_files = set()
+
+            for user_count in range(1, 6):
+                approval_project_id = f"smb-approval-{user_count}"
+                request_id = f"smb-request-{user_count}"
+                base_structure = {
+                    "scenes": [],
+                    "characters": [],
+                    "props": [],
+                    "status": "Not Started",
+                    "project_code": "MAC",
+                }
+                proposed_structure = {
+                    **base_structure,
+                    "characters": [f"Hero{user_count}"],
+                    "status": "Active",
+                }
+                database.SaveProject(
+                    approval_project_id,
+                    f"SMB Approval Project {user_count}",
+                    "Not Started",
+                    str(network_path),
+                    "MAC",
+                )
+                database.SubmitProjectStructureChange(
+                    approval_project_id,
+                    "requester",
+                    request_id,
+                    proposed_structure,
+                    base_structure,
+                )
+                barrier = context.Barrier(user_count)
+                result_queue = context.Queue()
+                artists = [
+                    f"user{index}"
+                    for index in range(1, user_count + 1)
+                ]
+                processes = [
+                    context.Process(
+                        target=_simulate_smb_user,
+                        args=(
+                            str(network_path),
+                            user_count,
+                            artist,
+                            approval_project_id,
+                            request_id,
+                            barrier,
+                            result_queue,
+                        ),
+                    )
+                    for artist in artists
+                ]
+                for process in processes:
+                    process.start()
+                for process in processes:
+                    process.join(timeout=180)
+
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join()
+                        self.fail(
+                            f"SMB user process did not finish with "
+                            f"{user_count} users"
+                        )
+                    self.assertEqual(process.exitcode, 0)
+
+                results = [
+                    result_queue.get(timeout=10)
+                    for _ in processes
+                ]
+                result_queue.close()
+                result_queue.join_thread()
+                failures = []
+                approval_results = []
+                for (
+                    artist,
+                    projects,
+                    files,
+                    approvals,
+                    operation_failures,
+                ) in results:
+                    self.assertTrue(
+                        projects or files or approvals,
+                        f"{artist} completed no operations: "
+                        f"{operation_failures}",
+                    )
+                    all_successful_projects.update(projects)
+                    all_successful_files.update(files)
+                    approval_results.extend(approvals)
+                    failures.extend(operation_failures)
+                self.assertLessEqual(
+                    len(failures),
+                    1,
+                    f"Too many failed SMB writes with {user_count} users: "
+                    f"{failures}",
+                )
+                if failures:
+                    print(
+                        f"Tolerated failed SMB operation(s) with "
+                        f"{user_count} users: {failures}",
+                        file=sys.stderr,
+                    )
+                self.assertEqual(
+                    len(approval_results),
+                    min(user_count, 2),
+                )
+
+                snapshot = database.GetDatabaseSnapshot()
+                self.assertIn("smb-baseline", snapshot["__projects__"])
+                request = snapshot["__projects__"][approval_project_id][
+                    "structure_change_requests"
+                ][request_id]
+                if user_count == 1:
+                    self.assertEqual(request["status"], "pending")
+                    self.assertEqual(request["approvals"], ["user1"])
+                else:
+                    self.assertEqual(request["status"], "approved")
+                    self.assertEqual(set(request["approvals"]), {"user1", "user2"})
+                self.assertTrue(
+                    all_successful_projects.issubset(
+                        snapshot["__projects__"]
+                    ),
+                    f"Successful project writes were lost with "
+                    f"{user_count} users",
+                )
+                file_index = snapshot.get("__blender_files__", {})
+                self.assertTrue(
+                    all_successful_files.issubset(file_index),
+                    f"Successful file writes were lost with "
+                    f"{user_count} users",
+                )
+                for filepath in all_successful_files:
+                    file_record = snapshot["__blender_files__"][filepath]
+                    self.assertEqual(
+                        file_record["checklist"],
+                        {"checked in": True},
+                    )
+                    self.assertEqual(
+                        file_record["notes"],
+                        f"checked in by {Path(filepath).stem.split('-', 1)[1]}",
+                    )
+                    artist = Path(filepath).stem.split("-", 1)[1]
+                    self.assertEqual(snapshot[artist]["current_file"], "")
+
+                backup_snapshot = json.loads(
+                    database.backup_file_path.read_text(encoding="utf-8")
+                )
+                self.assertIn(
+                    "smb-baseline",
+                    backup_snapshot["__projects__"],
+                )
+                self.assertTrue(
+                    all_successful_projects.issubset(
+                        backup_snapshot["__projects__"]
+                    ),
+                    f"Backup missed successful project writes with "
+                    f"{user_count} users",
+                )
+                self.assertTrue(
+                    all_successful_files.issubset(
+                        backup_snapshot.get("__blender_files__", {})
+                    ),
+                    f"Backup missed successful file writes with "
+                    f"{user_count} users",
+                )
+
+            database.database_file_path.unlink()
+            recovered = FossaDB(network_path)
+            recovered_snapshot = recovered.GetDatabaseSnapshot()
+            self.assertIn("smb-baseline", recovered_snapshot["__projects__"])
+            self.assertTrue(
+                all_successful_projects.issubset(
+                    recovered_snapshot["__projects__"]
+                )
+            )
+            self.assertTrue(
+                all_successful_files.issubset(
+                    recovered_snapshot.get("__blender_files__", {})
+                )
+            )
 
     def test_failed_primary_replacement_preserves_database_and_backup(self):
         self.database.SaveProject(
