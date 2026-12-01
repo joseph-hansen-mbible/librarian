@@ -72,6 +72,12 @@ def _current_checklist():
     return {str(item.name): bool(item.checked) for item in items}
 
 
+def _current_notes():
+    window_manager = getattr(bpy.context, "window_manager", None)
+    notes = getattr(window_manager, "fossa_notes", STATE["notes"])
+    return notes if isinstance(notes, str) else ""
+
+
 def _initial_checklist():
     scene = getattr(bpy.context, "scene", None)
     if scene is None:
@@ -92,6 +98,26 @@ def _initial_checklist():
     }
 
 
+def _initial_notes():
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None:
+        return ""
+    notes = scene.get("_fossa_initial_notes", "")
+    return notes if isinstance(notes, str) else ""
+
+
+def _store_local_metadata():
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None:
+        return
+    STATE["notes"] = _current_notes()
+    scene["_fossa_initial_checklist"] = json.dumps(
+        _current_checklist(),
+        sort_keys=True,
+    )
+    scene["_fossa_initial_notes"] = STATE["notes"]
+
+
 def _enqueue(action, payload, retry_offline=False):
     bridge = STATE["bridge"]
     if bridge is None:
@@ -106,7 +132,10 @@ def _enqueue(action, payload, retry_offline=False):
 
 
 def _queue_file_metadata():
-    if STATE["loading_metadata"] or STATE["checkout"] != "checked_out":
+    if STATE["loading_metadata"]:
+        return
+    _store_local_metadata()
+    if STATE["checkout"] != "checked_out":
         return
     artist = STATE["artist"]
     filepath = STATE["filepath"]
@@ -232,6 +261,8 @@ def _load_metadata(metadata):
     notes = metadata.get("notes", "")
     if not isinstance(notes, str):
         notes = ""
+    if "notes" not in metadata:
+        notes = _initial_notes()
     window_manager = getattr(bpy.context, "window_manager", None)
     items = getattr(window_manager, "fossa_checklist", None)
     if items is None:
@@ -512,6 +543,11 @@ def _save_post(_unused):
         _queue_file_metadata()
 
 
+@persistent
+def _save_pre(_unused):
+    _store_local_metadata()
+
+
 CLASSES = (
     FossaChecklistItem,
     FOSSA_OT_increment,
@@ -568,6 +604,8 @@ def register():
         bpy.app.handlers.load_post.append(_load_post)
     if _save_post not in bpy.app.handlers.save_post:
         bpy.app.handlers.save_post.append(_save_post)
+    if _save_pre not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(_save_pre)
     if not bpy.app.timers.is_registered(_poll_bridge):
         bpy.app.timers.register(_poll_bridge, first_interval=1.0, persistent=True)
 
@@ -577,6 +615,8 @@ def unregister():
         bpy.app.handlers.load_post.remove(_load_post)
     if _save_post in bpy.app.handlers.save_post:
         bpy.app.handlers.save_post.remove(_save_post)
+    if _save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_save_pre)
     if bpy.app.timers.is_registered(_poll_bridge):
         bpy.app.timers.unregister(_poll_bridge)
     for name in ("fossa_checklist", "fossa_notes"):

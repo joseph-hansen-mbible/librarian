@@ -39,6 +39,10 @@ class BlenderFileCreationTests(unittest.TestCase):
 
             checklist_items = ChecklistCollection()
             scene = {}
+            window_manager = types.SimpleNamespace(
+                fossa_checklist=checklist_items,
+                fossa_notes="",
+            )
             save_calls = []
 
             def save_as_mainfile(filepath):
@@ -59,9 +63,7 @@ class BlenderFileCreationTests(unittest.TestCase):
             )
             bpy.context = types.SimpleNamespace(
                 scene=scene,
-                window_manager=types.SimpleNamespace(
-                    fossa_checklist=checklist_items,
-                ),
+                window_manager=window_manager,
             )
             bpy.ops = types.SimpleNamespace(
                 wm=types.SimpleNamespace(save_as_mainfile=save_as_mainfile),
@@ -87,6 +89,10 @@ class BlenderFileCreationTests(unittest.TestCase):
                         addon.STATE["bridge"] = bridge
                         addon.STATE["launch_command_id"] = command_id
                         addon._process_launch_command()
+                        self.assertEqual(
+                            json.loads(scene["_fossa_initial_checklist"]),
+                            {"Geometry is ready": False},
+                        )
                         existing_command_id = bridge.enqueue_blender_command(
                             "create_file",
                             {
@@ -97,6 +103,12 @@ class BlenderFileCreationTests(unittest.TestCase):
                         )
                         addon.STATE["launch_command_id"] = existing_command_id
                         addon._process_launch_command()
+                        checklist_items[0].checked = True
+                        window_manager.fossa_notes = "Offline notes"
+                        addon._save_pre(None)
+                        checklist_items.clear()
+                        window_manager.fossa_notes = ""
+                        addon._load_metadata({})
                 finally:
                     addon.STATE["bridge"] = None
                     addon.STATE["launch_command_id"] = ""
@@ -110,12 +122,14 @@ class BlenderFileCreationTests(unittest.TestCase):
             self.assertEqual(command["response"]["result"]["filepath"], str(filepath))
             self.assertEqual(
                 json.loads(scene["_fossa_initial_checklist"]),
-                {"Geometry is ready": False},
+                {"Geometry is ready": True},
             )
             self.assertEqual(
                 [(item.name, item.checked) for item in checklist_items],
-                [("Geometry is ready", False)],
+                [("Geometry is ready", True)],
             )
+            self.assertEqual(scene["_fossa_initial_notes"], "Offline notes")
+            self.assertEqual(window_manager.fossa_notes, "Offline notes")
             self.assertEqual(save_calls, [str(filepath)])
             failed_command = bridge.get_blender_command(existing_command_id)
             self.assertEqual(failed_command["status"], "failed")
