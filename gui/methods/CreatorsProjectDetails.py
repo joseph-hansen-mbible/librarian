@@ -1,8 +1,9 @@
 from copy import deepcopy
 import tkinter as tk
 from tkinter import messagebox
+import uuid
 
-from db.fossadb import FossaDB
+from db.project_structure import ProjectStructure
 from methods.ProjectStructureEditor import ProjectStructureEditor
 from objects.Project import Status
 
@@ -96,13 +97,13 @@ class CreatorsProjectDetails:
             draft = ref.get_project_structure_draft(project.id)
             if draft is not None:
                 draft.update(
-                    FossaDB.NormalizeProjectStructure(
+                    ProjectStructure.Normalize(
                         draft,
                         default_status=project.status.value,
                         default_project_code=project.project_code,
                     )
                 )
-                draft["base_structure"] = FossaDB.NormalizeProjectStructure(
+                draft["base_structure"] = ProjectStructure.Normalize(
                     draft.get("base_structure", canonical_structure),
                     default_status=project.status.value,
                     default_project_code=project.project_code,
@@ -219,28 +220,36 @@ class CreatorsProjectDetails:
                     parent=ref.projects_tab,
                 )
                 return
-            if not ref.database_connected or ref.database is None:
-                messagebox.showerror(
-                    "Could not withdraw project changes",
-                    "A database connection is required to withdraw a pending project change.",
-                    parent=ref.projects_tab,
-                )
-                return
-            worker = None
             try:
-                from workers import core
+                repository = getattr(ref, "git_repository", None)
+                if repository is not None:
+                    repository.transact_withdraw_project_change(
+                        str(uuid.uuid4()),
+                        project.id,
+                        str(pending_change.get("request_id", pending_change.get("id", ""))),
+                        ref.selected_who,
+                    )
+                else:
+                    if not ref.database_connected or ref.database is None:
+                        raise RuntimeError(
+                            "A database connection is required to withdraw a pending project change."
+                        )
+                    from workers import core
 
-                worker = core.FossaWorker(
-                    core.LFRoles.APPROVAL_NEEDED,
-                    project.directory_path,
-                    ref.selected_who,
-                    ref.database,
-                )
-                worker.WithdrawProjectStructureChange(
-                    project.id,
-                    pending_change["id"],
-                    ref.selected_who,
-                )
+                    worker = core.FossaWorker(
+                        core.LFRoles.APPROVAL_NEEDED,
+                        project.directory_path,
+                        ref.selected_who,
+                        ref.database,
+                    )
+                    try:
+                        worker.WithdrawProjectStructureChange(
+                            project.id,
+                            pending_change["id"],
+                            ref.selected_who,
+                        )
+                    finally:
+                        worker.Destroy()
             except (OSError, RuntimeError, TypeError, ValueError) as error:
                 messagebox.showerror(
                     "Could not withdraw project changes",
@@ -248,9 +257,6 @@ class CreatorsProjectDetails:
                     parent=ref.projects_tab,
                 )
                 return
-            finally:
-                if worker is not None:
-                    worker.Destroy()
         try:
             ref.clear_project_structure_draft(project.id)
         except (OSError, ValueError) as error:
@@ -260,14 +266,22 @@ class CreatorsProjectDetails:
                 parent=ref.projects_tab,
             )
             if pending_change is not None:
+                refresh = getattr(ref, "refresh_git_state", None)
+                if refresh is not None:
+                    refresh()
+                else:
+                    from methods.Helpers import FossaUpdateProjects
+
+                    FossaUpdateProjects(ref, schedule=False)
+            return
+        if pending_change is not None:
+            refresh = getattr(ref, "refresh_git_state", None)
+            if refresh is not None:
+                refresh()
+            else:
                 from methods.Helpers import FossaUpdateProjects
 
                 FossaUpdateProjects(ref, schedule=False)
-            return
-        if pending_change is not None:
-            from methods.Helpers import FossaUpdateProjects
-
-            FossaUpdateProjects(ref, schedule=False)
         else:
             CreatorsProjectDetails.show_project_details(ref)
 
@@ -297,6 +311,7 @@ class CreatorsProjectDetails:
             "characters": list(project.characters),
             "props": list(project.props),
             "status": current_status,
+            "project_code": project.project_code,
         }
         proposed = {
             **base_structure,

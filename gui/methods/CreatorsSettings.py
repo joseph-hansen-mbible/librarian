@@ -9,8 +9,8 @@ class CreatorsSettings:
     def create_settings_window(ref):
         settings_window = tk.Toplevel(ref.main_window)
         settings_window.title("Settings")
-        settings_window.geometry("800x300")
-        settings_window.minsize(400, 200)
+        settings_window.geometry("900x650")
+        settings_window.minsize(600, 450)
         if ref.selected_who is not None:
             settings_window.transient(ref.main_window)
         settings_window.withdraw()
@@ -30,7 +30,10 @@ class CreatorsSettings:
     @staticmethod
     def create_settings_button(ref, parent):
         settings_icon_path = gui_resource("assets", "settings.png")
-        ref.settings_icon = tk.PhotoImage(file=str(settings_icon_path)).subsample(2, 2)
+        ref.settings_icon = tk.PhotoImage(
+            file=str(settings_icon_path),
+            master=ref.main_window,
+        ).subsample(2, 2)
         ref.settings_button = ttk.Button(
             parent,
             image=ref.settings_icon,

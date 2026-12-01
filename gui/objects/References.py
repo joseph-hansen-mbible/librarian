@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import Menu, ttk
 import tkinter.font as tkFont
 import json
-from workers.platform_dirs import PlatformDirs
+from platformdirs import PlatformDirs
 
 class References:
     # basically a global manager
@@ -112,16 +112,6 @@ class References:
         if project_id in drafts:
             del drafts[project_id]
             self._write_preferences(data)
-
-    def get_worker_network_base_path(self, fallback=None):
-        project = getattr(self, "selected_project", None)
-        if project is not None:
-            return Path(project.directory_path)
-        return Path(
-            fallback
-            if fallback is not None
-            else self.network_base_path_variable.get()
-        )
 
     def save_font_size(self, ticks):
         if getattr(self, "_loading_persistence", False):

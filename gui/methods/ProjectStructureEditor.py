@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import uuid
 
-from db.fossadb import FossaDB
+from db.project_structure import ProjectStructure
 from methods.ProjectStructureActions import ProjectStructureActions
 from methods.ProjectStructureDialogs import ProjectStructureDialogs
 from objects.Project import Status
@@ -46,13 +46,13 @@ class ProjectStructureEditor:
         cached = self.ref.get_project_structure_draft(self.project.id)
         if cached is not None:
             cached.update(
-                FossaDB.NormalizeProjectStructure(
+                ProjectStructure.Normalize(
                     cached,
                     default_status=self.project.status.value,
                     default_project_code=self.project.project_code,
                 )
             )
-            cached["base_structure"] = FossaDB.NormalizeProjectStructure(
+            cached["base_structure"] = ProjectStructure.Normalize(
                 cached.get("base_structure", canonical),
                 default_status=self.project.status.value,
                 default_project_code=self.project.project_code,
@@ -485,6 +485,32 @@ class ProjectStructureEditor:
 
     @staticmethod
     def request_approval(ref, project, proposed, base_structure, parent):
+        repository = getattr(ref, "git_repository", None)
+        if repository is not None:
+            request_id = str(uuid.uuid4())
+            try:
+                repository.transact_submit_project_change(
+                    request_id,
+                    project.id,
+                    request_id,
+                    ref.selected_who,
+                    base_structure,
+                    proposed,
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not request approval",
+                    str(error),
+                    parent=parent,
+                )
+                return False
+            ref.project_structure_status_label.configure(
+                text="Your project changes are awaiting approval (0/2 approvals)"
+            )
+            ref.project_structure_button.configure(state="disabled")
+            ref.refresh_git_state()
+            return True
+
         if not ref.selected_who or not ref.database_connected or ref.database is None:
             messagebox.showerror(
                 "Database unavailable",
@@ -547,9 +573,13 @@ class ProjectStructureEditor:
             text="Your project changes are awaiting approval (0/2 approvals)"
         )
         ref.project_structure_button.configure(state="disabled")
-        from methods.Helpers import FossaUpdateProjects
+        refresh = getattr(ref, "refresh_git_state", None)
+        if refresh is not None:
+            refresh()
+        else:
+            from methods.Helpers import FossaUpdateProjects
 
-        FossaUpdateProjects(ref, schedule=False)
+            FossaUpdateProjects(ref, schedule=False)
         return True
 
     def _submit_for_approval(self):

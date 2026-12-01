@@ -2,6 +2,7 @@ from pathlib import Path
 from tkinter import messagebox
 import tkinter as tk
 from tkinter import filedialog, ttk
+import uuid
 
 from methods.CreatorsProjectApprovals import CreatorsProjectApprovals
 from methods.CreatorsProjectDetails import CreatorsProjectDetails
@@ -370,21 +371,37 @@ class CreatorsProjects:
                 raise ValueError("Choose an existing project directory.")
             if not ref.selected_who:
                 raise ValueError("Select Who Am I before creating a project.")
-            if not ref.database_connected or ref.database is None:
-                raise ConnectionError("The database is not connected.")
+            repository = getattr(ref, "git_repository", None)
+            if repository is not None:
+                repository.transact_create_project(
+                    str(uuid.uuid4()),
+                    project.id,
+                    project.name,
+                    project.directory_path,
+                    {
+                        "scenes": project.scenes,
+                        "characters": project.characters,
+                        "props": project.props,
+                        "status": project.status.value,
+                        "project_code": project.project_code,
+                    },
+                )
+            else:
+                if not ref.database_connected or ref.database is None:
+                    raise ConnectionError("The database is not connected.")
 
-            from workers import core
+                from workers import core
 
-            worker = core.FossaWorker(
-                core.LFRoles.DB_ACCESS,
-                ref.get_worker_network_base_path(),
-                ref.selected_who,
-                ref.database,
-            )
-            try:
-                worker.SyncProject(project)
-            finally:
-                worker.Destroy()
+                worker = core.FossaWorker(
+                    core.LFRoles.DB_ACCESS,
+                    ref.get_worker_network_base_path(),
+                    ref.selected_who,
+                    ref.database,
+                )
+                try:
+                    worker.SyncProject(project)
+                finally:
+                    worker.Destroy()
         except (OSError, ValueError, RuntimeError, ConnectionError) as error:
             messagebox.showerror(
                 "Could not create project",
@@ -394,6 +411,10 @@ class CreatorsProjects:
             return
 
         dialog.destroy()
-        from methods.Helpers import FossaUpdateProjects
+        refresh = getattr(ref, "refresh_git_state", None)
+        if refresh is not None:
+            refresh()
+        else:
+            from methods.Helpers import FossaUpdateProjects
 
-        FossaUpdateProjects(ref, schedule=False)
+            FossaUpdateProjects(ref, schedule=False)
