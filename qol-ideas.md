@@ -19,7 +19,7 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 - [x] **P1** Add file notes over on right sidebar
 - [x] **P1** Color rows that are SSOT differently. dark green background
 - [ ] **P2** Project column is way too wide by default, make same default width as Status
-- [x] **P1** Keep checklist fractions as the default. Add an Appearance checkbox, default off, for "Show Checklist As Percentages".
+- [x] **P1** Change checklist from "X/Y" to a percentage? Nobody likes this idea but me, roll it back. Add a checkbox to Appearance menu, default off, for Show Checklist As Percentages, so I can still have it how I like it 
 - [ ] **P2**: Nick: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
 - [x] **P1** Any files that have 100% checklist but haven't been SSOT requested, yellow background with black text
 - [x] **P1** Add a dropdown filter for Type under the search bar. These show up as eg "prop" for "work on a prop"- dropdown is visually more concise, but this doesn't change the actual type data. The Type column also visually needs to show more concise labels
