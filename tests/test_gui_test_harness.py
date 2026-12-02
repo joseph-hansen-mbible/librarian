@@ -1321,6 +1321,14 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             self.assertTrue(application.current_files_table.winfo_exists())
             self.assertTrue(application.recent_files_treeview.winfo_exists())
             self.assertTrue(application.locks_treeview.winfo_exists())
+            self.assertEqual(
+                application.all_files_tab.grid_columnconfigure(0)["weight"],
+                2,
+            )
+            self.assertEqual(
+                application.all_files_tab.grid_columnconfigure(1)["weight"],
+                1,
+            )
             self.assertTrue(application.statusbar.winfo_exists())
             self.assertTrue(application.settings_window.winfo_exists())
             self.assertEqual(

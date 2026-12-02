@@ -326,8 +326,17 @@ class CreatorsMaintab:
 
     @staticmethod
     def create_locks_frame(parent):
+        parent.grid_columnconfigure(0, weight=2, uniform="all_files")
+        parent.grid_columnconfigure(1, weight=1, uniform="all_files")
+        parent.grid_rowconfigure(0, weight=1)
         locks_frame = ttk.Frame(parent)
-        locks_frame.pack(fill='both', expand=True, side='left', padx=5, pady=5)
+        locks_frame.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+            padx=5,
+            pady=5,
+        )
         locks_frame_label = ttk.Label(locks_frame, text="SSOT/WIP", font=parent.ref.command_font, anchor='n')
         locks_frame_label.pack(side='top', pady=5)
         return locks_frame
@@ -335,7 +344,13 @@ class CreatorsMaintab:
     @staticmethod
     def create_locks_details_frame(parent):
         locks_details_frame = ttk.Frame(parent)
-        locks_details_frame.pack(fill='x', expand=True, side='right', padx=5, pady=5, anchor='n')
+        locks_details_frame.grid(
+            row=0,
+            column=1,
+            sticky="new",
+            padx=5,
+            pady=5,
+        )
         return locks_details_frame
     
     @staticmethod
