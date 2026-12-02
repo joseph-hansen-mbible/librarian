@@ -10,8 +10,7 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 ### General
 - [ ] **P3** Add a font-selection option to Appearance menu
 - [ ] **P2** On larger font sizes, approval popups are slightly too short, buttons are cut off
-### All Files table
 
-- [ ] **P2** Project column is way too wide by default, make same default width as Status
+### All Files table
 - [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows.
-- [ ] **P2** Files with notes need some kind of visual indication.  
+- [ ] **P2** Files with notes need some kind of visual indication. Can we put emojis in the row? They're Unicode, so it should work (depending on font)

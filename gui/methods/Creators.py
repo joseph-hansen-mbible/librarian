@@ -441,11 +441,14 @@ class CreatorsMaintab:
             foreground="#111111",
         )
         
-        treeview.column("Status", width=100, stretch=False)
+        treeview.column("Project", width=100, stretch=False)
+        treeview.column("Type", width=120, stretch=False)
+        treeview.column("Status", width=60, stretch=False)
         treeview.column("Details", width=220, stretch=True)
-        treeview.column("Checklist", width=100, stretch=False)
-        treeview.column("UA", width=95, stretch=False)
+        treeview.column("Checklist", width=70, stretch=False)
+        treeview.column("UA", width=70, stretch=False)
         treeview.column("Version", width=60, stretch=False)
+        
         for column in columns:
             treeview.heading(
                 column,
