@@ -444,8 +444,7 @@ class CreatorsMaintab:
             show="headings",
         )
         
-        treeview.config(style="Small.Treeview.Heading")
-        treeview.config(style="Small.Treeview")
+        treeview.config(style="AllFiles.Treeview")
         treeview.tag_configure(
             "ssot",
             background="#1f4d2e",
@@ -554,10 +553,11 @@ class CreatorsMaintab:
             show="headings",
             selectmode="browse",
             height=8,
+            style="RecentFiles.Treeview",
         )
         treeview.tag_configure(
             "own_recent_file",
-            background="#1f4d2e",
+            background="#082f4f",
             foreground="#ffffff",
         )
         treeview.column("Status", width=70, minwidth=60, stretch=False)

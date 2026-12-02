@@ -235,6 +235,7 @@ class References:
         ref.small_treeview_font.config(size=ref.small_treeview_font.actual()['size'] + 2)
         ref.treeview_heading_font_small.config(size=ref.treeview_heading_font_small.actual()['size'] + 2)
         ref.gray_font.config(size=ref.gray_font.actual()['size'] + 2)
+        ref._update_file_treeview_row_heights()
         
         treeview_heading_adjustment = (ref.treeview_heading_font.actual()['size'] - 10) * 10
         
@@ -269,6 +270,7 @@ class References:
         ref.small_treeview_font.config(size=ref.small_treeview_font.actual()['size'] - 2)
         ref.treeview_heading_font_small.config(size=ref.treeview_heading_font_small.actual()['size'] - 2)
         ref.gray_font.config(size=ref.gray_font.actual()['size'] - 2)
+        ref._update_file_treeview_row_heights()
         
         treeview_heading_adjustment = (ref.treeview_heading_font.actual()['size'] - 10) * 10
         
@@ -291,6 +293,17 @@ class References:
         
         ref.save_font_size(-1)
     
+    def _update_file_treeview_row_heights(self):
+        style = ttk.Style(self.main_window)
+        style.configure(
+            "RecentFiles.Treeview",
+            rowheight=self.treeview_font.metrics("linespace") + 8,
+        )
+        style.configure(
+            "AllFiles.Treeview",
+            rowheight=self.small_treeview_font.metrics("linespace") + 8,
+        )
+
     def setup_fonts(self):
         ref = self
         style = ttk.Style(ref.main_window)
@@ -306,8 +319,19 @@ class References:
         style.configure("Small.Treeview.Heading", font=ref.treeview_heading_font_small)
         ref.treeview_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
         style.configure('Treeview', font=ref.treeview_font)
+        style.configure("RecentFiles.Treeview", font=ref.treeview_font)
+        style.configure(
+            "RecentFiles.Treeview.Heading",
+            font=ref.treeview_heading_font,
+        )
         ref.small_treeview_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
         style.configure('Small.Treeview', font=ref.small_treeview_font)
+        style.configure("AllFiles.Treeview", font=ref.small_treeview_font)
+        style.configure(
+            "AllFiles.Treeview.Heading",
+            font=ref.treeview_heading_font_small,
+        )
+        ref._update_file_treeview_row_heights()
         ref.gray_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
         style.configure("Gray.TLabel", font=ref.gray_font, foreground="#b7b7b7")
         style.configure("CurrentFiles.TFrame", background="#2b2d32")
@@ -322,7 +346,7 @@ class References:
             "CurrentFilesOwnCheckout.TLabel",
             font=ref.gray_font,
             foreground="#ffffff",
-            background="#1f4d2e",
+            background="#082f4f",
         )
         ref.label_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
         ref.status_font = tkFont.Font(family="Helvetica", size=8, weight="normal", slant="italic")

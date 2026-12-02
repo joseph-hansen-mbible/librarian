@@ -1321,6 +1321,15 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             self.assertTrue(application.current_files_table.winfo_exists())
             self.assertTrue(application.recent_files_treeview.winfo_exists())
             self.assertTrue(application.locks_treeview.winfo_exists())
+            style = ttk.Style(application)
+            self.assertEqual(
+                int(style.lookup("RecentFiles.Treeview", "rowheight")),
+                application.treeview_font.metrics("linespace") + 4,
+            )
+            self.assertEqual(
+                int(style.lookup("AllFiles.Treeview", "rowheight")),
+                application.small_treeview_font.metrics("linespace") + 4,
+            )
             self.assertEqual(
                 application.all_files_tab.grid_columnconfigure(0)["weight"],
                 2,
@@ -1493,7 +1502,7 @@ class GitTestHarnessGuiTests(unittest.TestCase):
                 tags_by_file["own-recent.blend"],
                 ("own_recent_file",),
             )
-            self.assertEqual(tags_by_file["other-recent.blend"], ())
+            self.assertFalse(tags_by_file["other-recent.blend"])
         finally:
             application.destroy()
             workspace.close()

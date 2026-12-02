@@ -10,6 +10,7 @@
 - [x] Project column is way too wide by default, make same default width as Status
 - [x] Moved Details column to first position
 - [x] On populate or update, sort by Details so versions are grouped together
+- [x] Increased row spacing
 
 #### Currently Checked-Out table
 - [x] Highlight this user's checkout, if exists- dark green background
@@ -17,6 +18,7 @@
 #### Recent Files table
 - [x] Highlight mine with dark green background
 - [x] Fix note section height
+- [x] Increased row spacing
 
 ----------
 
