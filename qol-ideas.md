@@ -23,5 +23,7 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 - [ ] **P2**: Nick: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
 - [x] **P1** Any files that have 100% checklist but haven't been SSOT requested, yellow background with black text
 - [x] **P1** Add a dropdown filter for Type under the search bar. These show up as eg "prop" for "work on a prop"- dropdown is visually more concise, but this doesn't change the actual type data. The Type column also visually needs to show more concise labels
-- [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows. 
+- [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows.
+- [ ] **P3** Files with notes need some kind of visual indication.  
+- [ ] **P1** Checkbox with filtering stuff: "Show only latest version of each file"
 
