@@ -387,7 +387,7 @@ class CreatorsMaintab:
     
     @staticmethod
     def create_locks_treeview(ref):
-        columns = ("Project", "Details", "Version", "Type", "Status", "Checklist", "UA")
+        columns = ("Details", "Project", "Version", "Type", "Status", "Checklist", "UA")
         filter_frame = ttk.Frame(ref.locks_frame)
         filter_frame.pack(fill='x', side='top', padx=5, pady=(0, 5))
         ttk.Label(filter_frame, text="Filter:").pack(side='left', padx=(0, 5))
@@ -441,7 +441,7 @@ class CreatorsMaintab:
             foreground="#111111",
         )
         
-        treeview.column("Project", width=100, stretch=False)
+        treeview.column("Project", width=80, stretch=False)
         treeview.column("Type", width=120, stretch=False)
         treeview.column("Status", width=60, stretch=False)
         treeview.column("Details", width=220, stretch=True)

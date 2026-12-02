@@ -224,8 +224,8 @@ class Populators:
                     "filepath": filepath,
                     "metadata": row_metadata,
                     "values": (
-                        str(project_name or ""),
                         details,
+                        str(project_name or ""),
                         version,
                         display_action,
                         file_status,

@@ -216,8 +216,8 @@ def _BuildBlenderFileListRows(ref, database):
                 "filepath": filepath,
                 "metadata": metadata,
                 "values": (
-                    project_name,
                     ", ".join(details),
+                    project_name,
                     _StringValue(version),
                     _StringValue(metadata.get("action")),
                     _StringValue(metadata.get("status")),

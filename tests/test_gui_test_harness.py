@@ -157,8 +157,8 @@ class GitTestHarnessGuiTests(unittest.TestCase):
         self.assertEqual(
             all_files[0]["values"],
             (
-                "Noah",
                 "01 / NoahsHouse / NoahBeltHammer",
+                "Noah",
                 "01",
                 "Prop",
                 "WIP",
