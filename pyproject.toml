@@ -14,13 +14,14 @@ dependencies = [
 
 [project.scripts]
 fossa = "gui.fossa:main"
+fossa-test-harness = "gui.fossa:test_harness_main"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.packages.find]
 where = [".", "gui"]
-include = ["gui", "db*", "workers*", "objects*", "methods*", "whoami*"]
+include = ["gui", "db*", "fossa_blender*", "objects*", "methods*", "whoami*"]
 namespaces = true
 
 [tool.setuptools.package-data]

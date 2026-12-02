@@ -100,6 +100,74 @@ SSOT_CHECKLISTS = {
     }
 }
 
+
+FILENAME_ACTIONS = {
+    "CharModel": (
+        BlenderFileActions.CHARACTER_MODEL.value,
+        ("character",),
+    ),
+    "CharRig": (
+        BlenderFileActions.CHARACTER_RIG.value,
+        ("character",),
+    ),
+    "Prop": (
+        BlenderFileActions.PROP.value,
+        ("scene", "setting", "prop"),
+    ),
+    "Graybox": (
+        BlenderFileActions.GRAYBOX.value,
+        ("scene", "shot"),
+    ),
+    "AnimGraybox": (
+        BlenderFileActions.ANIMATE_GRAYBOX.value,
+        ("scene", "shot"),
+    ),
+    "Set": (
+        BlenderFileActions.SET_WORK.value,
+        ("scene", "setting"),
+    ),
+    "CharMaterials": (
+        BlenderFileActions.CHARACTER_MATERIALS.value,
+        ("scene", "setting"),
+    ),
+    "Composite": (
+        BlenderFileActions.COMPOSITE.value,
+        ("scene", "shot"),
+    ),
+}
+
+
+def infer_file_metadata(filepath):
+    parts = Path(filepath).stem.split("_")
+    if len(parts) < 4 or not parts[0]:
+        return {}
+    action_definition = FILENAME_ACTIONS.get(parts[1])
+    if action_definition is None:
+        return {}
+
+    action, detail_fields = action_definition
+    status = parts[-2].casefold()
+    version = parts[-1]
+    details = parts[2:-2]
+    if (
+        status not in {BlenderFileStatus.WIP.value, BlenderFileStatus.SSOT.value}
+        or not version.isdigit()
+        or len(details) != len(detail_fields)
+        or any(not value for value in details)
+    ):
+        return {}
+
+    metadata = {
+        "project_code": parts[0],
+        "action": action,
+        "status": status,
+        "version": version,
+        "checklist": dict(SSOT_CHECKLISTS[action]),
+    }
+    metadata.update(zip(detail_fields, details))
+    return metadata
+
+
 class BlenderFile:
     def __init__(
         self,

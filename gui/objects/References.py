@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import Menu, ttk
 import tkinter.font as tkFont
 import json
-from workers.platform_dirs import PlatformDirs
+from platformdirs import PlatformDirs
 
 class References:
     # basically a global manager
@@ -27,6 +27,15 @@ class References:
                 data["network_base_path"] = network_base_path
                 self._write_preferences(data)
         self.network_base_path_variable.set(network_base_path)
+        show_checklist_percentages = data.get(
+            "show_checklist_percentages",
+            False,
+        )
+        self.show_checklist_percentages_var.set(
+            show_checklist_percentages
+            if isinstance(show_checklist_percentages, bool)
+            else False
+        )
         self._set_selected_who(data)
         font_size_ticks = data.get("fontsize", 0)
         self._loading_persistence = True
@@ -89,6 +98,11 @@ class References:
         data["who_am_i"] = selected_who
         self._write_preferences(data)
 
+    def save_checklist_percentage_preference(self, enabled):
+        data = self._read_preferences()
+        data["show_checklist_percentages"] = bool(enabled)
+        self._write_preferences(data)
+
     def get_project_structure_draft(self, project_id):
         drafts = self._read_preferences().get("project_structure_drafts", {})
         if not isinstance(drafts, dict):
@@ -112,16 +126,6 @@ class References:
         if project_id in drafts:
             del drafts[project_id]
             self._write_preferences(data)
-
-    def get_worker_network_base_path(self, fallback=None):
-        project = getattr(self, "selected_project", None)
-        if project is not None:
-            return Path(project.directory_path)
-        return Path(
-            fallback
-            if fallback is not None
-            else self.network_base_path_variable.get()
-        )
 
     def save_font_size(self, ticks):
         if getattr(self, "_loading_persistence", False):

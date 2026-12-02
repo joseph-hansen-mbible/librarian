@@ -3,7 +3,12 @@ from tkinter import ttk
 
 class CreatorsProjectApprovals:
     @staticmethod
-    def show_project_change_approval_dialog(ref, change, on_decision):
+    def show_project_change_approval_dialog(
+        ref,
+        change,
+        on_decision,
+        on_close=None,
+    ):
         dialog = tk.Toplevel(ref.main_window)
         dialog.title("Project Changes Need Approval")
         dialog.transient(ref.main_window)
@@ -52,6 +57,8 @@ class CreatorsProjectApprovals:
 
         def close_without_decision():
             ref._approval_dialog_open = False
+            if on_close is not None:
+                on_close()
             dialog.destroy()
 
         def decide(approved):

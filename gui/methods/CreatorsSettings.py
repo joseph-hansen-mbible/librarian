@@ -9,8 +9,8 @@ class CreatorsSettings:
     def create_settings_window(ref):
         settings_window = tk.Toplevel(ref.main_window)
         settings_window.title("Settings")
-        settings_window.geometry("800x300")
-        settings_window.minsize(400, 200)
+        settings_window.geometry("900x650")
+        settings_window.minsize(600, 450)
         if ref.selected_who is not None:
             settings_window.transient(ref.main_window)
         settings_window.withdraw()
@@ -30,7 +30,10 @@ class CreatorsSettings:
     @staticmethod
     def create_settings_button(ref, parent):
         settings_icon_path = gui_resource("assets", "settings.png")
-        ref.settings_icon = tk.PhotoImage(file=str(settings_icon_path)).subsample(2, 2)
+        ref.settings_icon = tk.PhotoImage(
+            file=str(settings_icon_path),
+            master=ref.main_window,
+        ).subsample(2, 2)
         ref.settings_button = ttk.Button(
             parent,
             image=ref.settings_icon,
@@ -156,6 +159,94 @@ class CreatorsSettings:
             text="Decrease Font Size",
             command=ref.decrease_font_size,
         ).pack(padx=10, pady=(0, 10), anchor="w")
+
+    @staticmethod
+    def create_git_metadata_frame(ref):
+        frame = ttk.LabelFrame(
+            ref.settings_tab,
+            text="GitHub metadata connection",
+            padding=8,
+        )
+        ref.git_settings_frame = frame
+        frame.pack(fill="x", expand=False, padx=10, pady=(0, 8))
+        frame.columnconfigure(1, weight=1)
+        fields = (
+            ("GitHub metadata root", ref.git_url_var),
+            ("Branch", ref.git_branch_var),
+            ("Artist / commit name", ref.git_artist_name_var),
+            ("Commit email", ref.git_artist_email_var),
+        )
+        ref.git_settings_entries = {}
+        for row, (label, variable) in enumerate(fields):
+            ttk.Label(frame, text=label).grid(
+                row=row,
+                column=0,
+                sticky="w",
+                padx=(2, 8),
+                pady=3,
+            )
+            entry = ttk.Entry(
+                frame,
+                textvariable=variable,
+                state=(
+                    "normal"
+                    if label != "GitHub metadata root" or ref.test_harness
+                    else "readonly"
+                ),
+            )
+            entry.grid(
+                row=row,
+                column=1,
+                sticky="ew",
+                padx=2,
+                pady=3,
+            )
+            ref.git_settings_entries[label] = entry
+        ref.git_connect_button = ttk.Button(
+            frame,
+            text="Connect / Refresh",
+            command=ref._connect,
+        )
+        ref.git_connect_button.grid(
+            row=0,
+            column=2,
+            rowspan=2,
+            padx=(8, 2),
+            sticky="ns",
+        )
+        ttk.Label(
+            frame,
+            text="First-time GitHub sign-in instructions are below.",
+        ).grid(row=2, column=2, rowspan=2, padx=(8, 2), sticky="w")
+        ttk.Label(frame, textvariable=ref.git_status_message_var).grid(
+            row=4,
+            column=0,
+            columnspan=3,
+            sticky="w",
+            padx=2,
+            pady=(6, 2),
+        )
+        ttk.Label(
+            frame,
+            text=(
+                "First-time setup on each Mac:\n"
+                "1. In Terminal, run: brew install --cask git-credential-manager\n"
+                "2. Run: git credential-manager configure\n"
+                "3. Click Connect / Refresh and complete the GitHub browser sign-in.\n"
+                "Use an account with access to museumofthebible/blender-tools and "
+                "approve organization SSO if prompted. Fossa does not store your "
+                "GitHub credentials."
+            ),
+            justify="left",
+            wraplength=780,
+        ).grid(
+            row=5,
+            column=0,
+            columnspan=3,
+            sticky="w",
+            padx=2,
+            pady=(8, 2),
+        )
 
     @staticmethod
     def choose_blender_file_path(ref):

@@ -1,8 +1,16 @@
+from datetime import datetime
 import hashlib
+import os
+from pathlib import Path
+import re
 import tkinter as tk
 from tkinter import ttk
 
+from db.project_structure import ProjectStructure
+from gui.objects.BlenderFile import BlenderFileActions, infer_file_metadata
+from gui.objects.Project import Project, Status
 from methods.Filters import Filters
+
 
 class Populators:
     STATUS_SUCCESS_BACKGROUND = "#24482a"
@@ -34,6 +42,340 @@ class Populators:
         "Animate characters with graybox",
         "Composite a shot",
     }
+    ACTION_DISPLAY_NAMES = {
+        "Work on a character model": "Char Model",
+        "Work on a character rig": "Char Rig",
+        "Work on a prop": "Prop",
+        "Graybox": "Graybox",
+        "Animate characters with graybox": "Animation",
+        "Work on a set": "Set",
+        "Test character materials on set": "Materials",
+        "Composite a shot": "Composite",
+    }
+
+    @staticmethod
+    def project_from_git_record(project_id, record):
+        if not isinstance(record, dict):
+            raise ValueError("Project record must be a JSON object")
+        structure = ProjectStructure.Validate(record.get("structure"))
+        name = record.get("name")
+        directory_path = record.get("directory_path")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Project name must be non-empty text")
+        if not isinstance(directory_path, str) or not directory_path.strip():
+            raise ValueError("Project directory must be non-empty text")
+        pending = record.get("pending_change")
+        if not isinstance(pending, dict) or pending.get("status") != "pending":
+            pending = None
+        else:
+            pending = {
+                **pending,
+                "id": pending.get("request_id"),
+                "current": pending.get("base_structure", structure),
+                "proposed": pending.get(
+                    "proposed_structure",
+                    pending.get("proposed", structure),
+                ),
+            }
+        try:
+            status = Status(structure["status"])
+        except ValueError as error:
+            raise ValueError(
+                f"Project {project_id!r} has an invalid status"
+            ) from error
+        project = Project(
+            name,
+            status,
+            directory_path,
+            scenes=structure.get("scenes", []),
+            characters=structure.get("characters", []),
+            props=structure.get("props", []),
+            pending_change=pending,
+            project_code=str(structure.get("project_code", "")),
+        )
+        project._id = str(project_id)
+        return project
+
+    @staticmethod
+    def git_file_rows(state, show_checklist_percentages=False):
+        artists = state.get("artists", {})
+        files = state.get("files", {})
+        if not isinstance(artists, dict):
+            artists = {}
+        if not isinstance(files, dict):
+            files = {}
+        current_rows = []
+        recent_entries = {}
+        checked_out = {}
+        for artist, artist_state in artists.items():
+            if not isinstance(artist_state, dict):
+                continue
+            current = artist_state.get("current_file")
+            if isinstance(current, str) and current:
+                checked_out[current] = artist
+                current_rows.append((Path(current).name, str(artist)))
+            recent_timestamps = artist_state.get("recent_file_opened_at", {})
+            if not isinstance(recent_timestamps, dict):
+                recent_timestamps = {}
+            recent_files = artist_state.get("recent_files", [])
+            if not isinstance(recent_files, list):
+                recent_files = []
+            for filepath in recent_files:
+                if isinstance(filepath, str) and filepath:
+                    recent_entries[(filepath, str(artist))] = {
+                        "opened_at": recent_timestamps.get(filepath, ""),
+                    }
+        all_paths = set(files)
+        all_paths.update(filepath for filepath, _artist in recent_entries)
+        all_paths.update(checked_out)
+        project_records = state.get("projects", {})
+        all_rows = []
+        recent_rows = []
+        for filepath in sorted(all_paths, key=str.casefold):
+            metadata = files.get(filepath, {})
+            if not isinstance(metadata, dict):
+                metadata = {}
+            inferred_metadata = infer_file_metadata(filepath)
+            metadata = {**inferred_metadata, **metadata}
+            inferred_checklist = inferred_metadata.get("checklist", {})
+            current_checklist = metadata.get("checklist")
+            if isinstance(inferred_checklist, dict):
+                if isinstance(current_checklist, dict):
+                    metadata["checklist"] = {
+                        **inferred_checklist,
+                        **current_checklist,
+                    }
+                elif not current_checklist:
+                    metadata["checklist"] = inferred_checklist
+
+            project_name = metadata.get("project_name", "")
+            if not project_name and isinstance(project_records, dict):
+                for record in project_records.values():
+                    if (
+                        isinstance(record, dict)
+                        and filepath.startswith(str(record.get("directory_path", "")))
+                    ):
+                        project_name = record.get("name", "")
+                        break
+            version = ""
+            match = re.search(r"_(\d+)(?=\.blend$)", filepath, re.IGNORECASE)
+            if match:
+                version = match.group(1)
+            details = " / ".join(
+                str(metadata.get(key))
+                for key in ("scene", "shot", "character", "setting", "prop")
+                if metadata.get(key)
+            )
+            checklist = metadata.get("checklist", {})
+            checklist_count = (
+                sum(value is True for value in checklist.values())
+                if isinstance(checklist, dict)
+                else 0
+            )
+            checklist_total = len(checklist) if isinstance(checklist, dict) else 0
+            approval_names = metadata.get("unlock_approval_names", [])
+            if not isinstance(approval_names, list):
+                approval_names = []
+            approval_names = [
+                name for name in approval_names if isinstance(name, str)
+            ]
+            approval_count = metadata.get("unlock_approvals", len(approval_names))
+            if not isinstance(approval_count, int) or isinstance(approval_count, bool):
+                approval_count = len(approval_names)
+            action = metadata.get("action")
+            if not isinstance(action, str) or not action:
+                filename_parts = Path(filepath).stem.split("_")
+                action_prefix = filename_parts[1] if len(filename_parts) > 1 else ""
+                action = {
+                    "CharModel": BlenderFileActions.CHARACTER_MODEL.value,
+                    "CharRig": BlenderFileActions.CHARACTER_RIG.value,
+                    "Prop": BlenderFileActions.PROP.value,
+                    "Graybox": BlenderFileActions.GRAYBOX.value,
+                    "AnimGraybox": BlenderFileActions.ANIMATE_GRAYBOX.value,
+                    "Set": BlenderFileActions.SET_WORK.value,
+                    "CharMaterials": BlenderFileActions.CHARACTER_MATERIALS.value,
+                    "Composite": BlenderFileActions.COMPOSITE.value,
+                }.get(action_prefix, "Unknown")
+            file_status = str(metadata.get("status", "WIP")).upper()
+            display_action = Populators.ACTION_DISPLAY_NAMES.get(action, action)
+            approvals_visible = (
+                bool(metadata.get("unlock_requested"))
+                or isinstance(metadata.get("ssot_promotion_pending"), dict)
+                or bool(metadata.get("unlock_ssot_ready"))
+                or file_status.casefold() == "ssot"
+            )
+            owner = checked_out.get(filepath, "")
+            row_metadata = {
+                **metadata,
+                "project_name": str(project_name or ""),
+                "action": action,
+                "status": file_status,
+                "checklist_complete": (
+                    checklist_total > 0 and checklist_count == checklist_total
+                ),
+                "version": version,
+                "checked_out_by": owner,
+                "unlock_requested": bool(metadata.get("unlock_requested", False)),
+            }
+            all_rows.append(
+                {
+                    "filepath": filepath,
+                    "metadata": row_metadata,
+                    "values": (
+                        str(project_name or ""),
+                        details,
+                        version,
+                        display_action,
+                        file_status,
+                        (
+                            f"{round(checklist_count * 100 / checklist_total)}%"
+                            if show_checklist_percentages and checklist_total
+                            else (
+                                f"{checklist_count}/{checklist_total}"
+                                if checklist_total
+                                else ""
+                            )
+                        ),
+                        f"{approval_count}/2" if approvals_visible else "",
+                    ),
+                    "tags": (
+                        ("ssot",)
+                        if file_status == "SSOT"
+                        else ("checklist_complete",)
+                        if (
+                            checklist_total > 0
+                            and checklist_count == checklist_total
+                            and not metadata.get("unlock_requested")
+                            and not isinstance(
+                                metadata.get("ssot_promotion_pending"),
+                                dict,
+                            )
+                            and not metadata.get("unlock_ssot_ready")
+                        )
+                        else ()
+                    ),
+                }
+            )
+            for (recent_path, artist), recent_metadata in recent_entries.items():
+                if recent_path != filepath:
+                    continue
+                recent_rows.append(
+                    {
+                        "filepath": filepath,
+                        "checked_out_by": owner,
+                        "metadata": row_metadata,
+                        "values": (
+                            Path(filepath).name,
+                            artist,
+                            Populators.format_recent_open_date(
+                                recent_metadata.get("opened_at")
+                            ),
+                            file_status,
+                        ),
+                    }
+                )
+        return current_rows, all_rows, recent_rows
+
+    @staticmethod
+    def format_recent_open_date(value):
+        if not isinstance(value, str) or not value:
+            return ""
+        try:
+            opened_at = datetime.fromisoformat(value)
+        except ValueError:
+            return ""
+        return opened_at.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    @staticmethod
+    def initialize_git_status_bar(ref):
+        Populators.update_git_status_bar(ref)
+
+    @staticmethod
+    def update_git_status_bar(ref):
+        ref.database_connected = ref.repository is not None
+        github_status = (
+            "Connected"
+            if ref.database_connected
+            else ref.git_status_var.get()
+        )
+        github_background = (
+            Populators.STATUS_SUCCESS_BACKGROUND
+            if ref.database_connected
+            else Populators.STATUS_ERROR_BACKGROUND
+        )
+
+        network_folder = ref.network_base_path_variable.get().strip()
+        if not network_folder:
+            network_status = "Not configured"
+            network_ready = False
+        else:
+            network_path = Path(network_folder).expanduser()
+            if not network_path.is_dir():
+                network_status = "Unavailable"
+                network_ready = False
+            elif os.access(network_path, os.R_OK | os.W_OK | os.X_OK):
+                network_status = "Ready"
+                network_ready = True
+            else:
+                network_status = "Not writable"
+                network_ready = False
+        ref.network_drive_ready = network_ready
+        network_background = (
+            Populators.STATUS_SUCCESS_BACKGROUND
+            if network_ready
+            else Populators.STATUS_ERROR_BACKGROUND
+        )
+
+        blender_path = ref.blender_file_path_variable.get().strip()
+        ref.blender_ready = bool(blender_path and Path(blender_path).exists())
+        blender_status = (
+            "Ready"
+            if ref.blender_ready
+            else "Not configured" if not blender_path else "Unavailable"
+        )
+        blender_background = (
+            Populators.STATUS_SUCCESS_BACKGROUND
+            if ref.blender_ready
+            else Populators.STATUS_ERROR_BACKGROUND
+        )
+
+        statuses = (
+            (
+                "status_bar_github_connection",
+                f"GitHub Status: {github_status}",
+                github_background,
+            ),
+            (
+                "status_bar_network_drive_connection",
+                f"Network Drive Status: {network_status}",
+                network_background,
+            ),
+            (
+                "status_bar_blender_connection",
+                f"Blender Executable Status: {blender_status}",
+                blender_background,
+            ),
+        )
+        for column, (attribute, text, background) in enumerate(statuses):
+            label = getattr(ref, attribute, None)
+            if label is None:
+                label = ttk.Label(
+                    ref.statusbar,
+                    text=text,
+                    font=ref.status_font,
+                    anchor="center",
+                    background=background,
+                    foreground="#ffffff",
+                )
+                setattr(ref, attribute, label)
+                ref.statusbar.columnconfigure(column, weight=1, uniform="status")
+                label.grid(row=0, column=column, sticky="ew", padx=2)
+            else:
+                label.configure(
+                    text=text,
+                    background=background,
+                    foreground="#ffffff",
+                )
 
     @staticmethod
     def populate_who_listbox(ref, who):
@@ -426,19 +768,27 @@ class Populators:
                 values = row["values"]
                 filepath = row["filepath"]
                 metadata = row["metadata"]
+                tags = row.get("tags", ())
             else:
                 values = row
                 filepath = ""
                 metadata = {}
+                tags = ()
             item = (
                 hashlib.sha256(filepath.encode("utf-8")).hexdigest()
                 if filepath
                 else hashlib.sha256(repr(values).encode("utf-8")).hexdigest()
             )
             if treeview.exists(item):
-                treeview.item(item, values=values)
+                treeview.item(item, values=values, tags=tags)
             else:
-                treeview.insert("", "end", iid=item, values=values)
+                treeview.insert(
+                    "",
+                    "end",
+                    iid=item,
+                    values=values,
+                    tags=tags,
+                )
             visible_items.add(item)
             if item not in ref.all_files_item_ids:
                 ref.all_files_item_ids.append(item)

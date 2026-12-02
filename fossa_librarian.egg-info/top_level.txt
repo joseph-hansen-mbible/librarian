@@ -1,6 +1,6 @@
 db
+fossa_blender
 gui
 methods
 objects
 whoami
-workers
