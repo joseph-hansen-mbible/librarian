@@ -13,10 +13,10 @@
 - [x] Increased row spacing
 
 #### Currently Checked-Out table
-- [x] Highlight this user's checkout, if exists- dark green background
+- [x] Highlight this user's checkout, if exists- dark blue background
 
 #### Recent Files table
-- [x] Highlight mine with dark green background
+- [x] Highlight mine with dark blue background
 - [x] Fix note section height
 - [x] Increased row spacing
 
