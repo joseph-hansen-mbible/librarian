@@ -9,6 +9,11 @@
 - [x] Checklist tooltips: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
 - [x] Project column is way too wide by default, make same default width as Status
 - [x] Moved Details column to first position
+- [x] On populate or update, sort by Details so versions are grouped together
+
+#### Currently Checkedout table
+- [x] **P1** Highlight this user's checkout, if exists- dark green background
+
 
 ## Fossa 2.3 (Dec 2)
 ### Bugs

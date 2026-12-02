@@ -1339,6 +1339,102 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             application.destroy()
             workspace.close()
 
+    def test_file_table_sorts_by_details_and_highlights_own_checkout(self):
+        self._require_tk()
+        workspace = GitTestHarnessWorkspace()
+        application = FossaApp(
+            workspace.repository,
+            test_harness=True,
+            bridge_database_path=workspace.root / "bridge.sqlite3",
+        )
+        application.withdraw()
+        try:
+            application.selected_who = "artist-1"
+            Populators.populate_current_files_table(
+                application,
+                [
+                    ("own-file.blend", "artist-1"),
+                    ("other-file.blend", "artist-2"),
+                ],
+            )
+            styles_by_row = {}
+            for label in application.current_files_table.winfo_children():
+                row = label.grid_info()["row"]
+                styles_by_row.setdefault(row, []).append(label.cget("style"))
+            self.assertEqual(
+                styles_by_row[1],
+                [
+                    "CurrentFilesOwnCheckout.TLabel",
+                    "CurrentFilesOwnCheckout.TLabel",
+                ],
+            )
+            self.assertEqual(
+                styles_by_row[2],
+                [
+                    "CurrentFilesValue.TLabel",
+                    "CurrentFilesValue.TLabel",
+                ],
+            )
+
+            Populators.populate_locks_treeview(
+                application,
+                [
+                    {
+                        "filepath": "/share/animal_02.blend",
+                        "metadata": {},
+                        "values": (
+                            "Zulu",
+                            "Project",
+                            "02",
+                            "Prop",
+                            "WIP",
+                            "",
+                            "",
+                        ),
+                    },
+                    {
+                        "filepath": "/share/alpha.blend",
+                        "metadata": {},
+                        "values": (
+                            "Alpha",
+                            "Project",
+                            "01",
+                            "Prop",
+                            "WIP",
+                            "",
+                            "",
+                        ),
+                    },
+                    {
+                        "filepath": "/share/animal_01.blend",
+                        "metadata": {},
+                        "values": (
+                            "Zulu",
+                            "Project",
+                            "01",
+                            "Prop",
+                            "WIP",
+                            "",
+                            "",
+                        ),
+                    },
+                ],
+            )
+            self.assertEqual(
+                [
+                    application.locks_treeview.item(item, "values")[:3]
+                    for item in application.locks_treeview.get_children("")
+                ],
+                [
+                    ("Alpha", "Project", "01"),
+                    ("Zulu", "Project", "01"),
+                    ("Zulu", "Project", "02"),
+                ],
+            )
+        finally:
+            application.destroy()
+            workspace.close()
+
     def test_settings_connection_form_connects_to_local_test_remote(self):
         self._require_tk()
         workspace = GitTestHarnessWorkspace()

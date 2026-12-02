@@ -686,12 +686,23 @@ class Populators:
             widget.destroy()
         ref.current_files_table_next_row = 1
 
+        selected_who = getattr(ref, "selected_who", None)
         for row in rows:
+            is_own_checkout = (
+                selected_who is not None
+                and len(row) > 1
+                and row[1] == selected_who
+            )
+            value_style = (
+                "CurrentFilesOwnCheckout.TLabel"
+                if is_own_checkout
+                else "CurrentFilesValue.TLabel"
+            )
             for column, value in enumerate(row):
                 ttk.Label(
                     ref.current_files_table,
                     text=value,
-                    style="CurrentFilesValue.TLabel",
+                    style=value_style,
                 ).grid(
                     row=ref.current_files_table_next_row,
                     column=column,
@@ -803,7 +814,7 @@ class Populators:
                     treeview.delete(item_id)
                 ref.all_files_detached_item_ids.discard(item_id)
                 ref.all_files_item_ids.remove(item_id)
-        Filters.filter_all_files_treeview(ref)
+        Filters.sort_all_files_treeview(ref, "Details", False)
         selected_items = [
             item_id
             for item_id in ref.all_files_item_ids

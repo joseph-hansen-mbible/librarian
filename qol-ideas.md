@@ -12,5 +12,10 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 - [ ] **P2** On larger font sizes, approval popups are slightly too short, buttons are cut off
 
 ### All Files table
-- [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows.
-- [ ] **P2** Files with notes need some kind of visual indication. Can we put emojis in the row? They're Unicode, so it should work (depending on font)
+- [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows. However, alternating row colors shouldn't be per row, they should be per file versions. So A_01 and A_02 are both "light", then the next chunk of B_01 and B_02 are both "dark". Requires the P1 below to be done
+- [ ] **P3** Files with notes need some kind of visual indication. Can we put emojis in the row? They're Unicode, so it should work (depending on font)
+- [ ] **P3** Combine Status and Approvals into one? Status is "WIP", "0/2 ✓", "1/2 ✓", "SSOT"? Get team input on this before testing
+
+### Recent Files table
+- [ ] **P2** "Show Only Mine" checkbox
+- [ ] **P2** Pretty format date- relative (10 min ago, 9 hours ago, 3 days ago, etc). Make date column less wide

@@ -318,6 +318,12 @@ class References:
             foreground="#b7b7b7",
             background="#2b2d32",
         )
+        style.configure(
+            "CurrentFilesOwnCheckout.TLabel",
+            font=ref.gray_font,
+            foreground="#ffffff",
+            background="#1f4d2e",
+        )
         ref.label_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
         ref.status_font = tkFont.Font(family="Helvetica", size=8, weight="normal", slant="italic")
         style.configure('TLabelframe.Label', font=ref.label_font)

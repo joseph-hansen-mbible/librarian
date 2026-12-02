@@ -226,12 +226,19 @@ class Filters:
                 treeview.reattach(item, "", "end")
         ref.all_files_detached_item_ids.clear()
 
-        items = [(treeview.set(item, column), item) for item in treeview.get_children("")]
+        items = [
+            (
+                treeview.set(item, column),
+                getattr(ref, "all_files_paths", {}).get(item, "").casefold(),
+                item,
+            )
+            for item in treeview.get_children("")
+        ]
         items.sort(reverse=reverse)
-        for index, (_, item) in enumerate(items):
+        for index, (_, _, item) in enumerate(items):
             treeview.move(item, "", index)
 
-        ref.all_files_item_ids[:] = [item for _, item in items]
+        ref.all_files_item_ids[:] = [item for _, _, item in items]
         Filters.filter_all_files_treeview(ref)
         treeview.heading(
             column,
