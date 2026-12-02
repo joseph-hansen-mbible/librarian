@@ -1443,6 +1443,61 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             application.destroy()
             workspace.close()
 
+    def test_recent_files_highlight_current_artist_not_checkout_owner(self):
+        self._require_tk()
+        workspace = GitTestHarnessWorkspace()
+        application = FossaApp(
+            workspace.repository,
+            test_harness=True,
+            bridge_database_path=workspace.root / "bridge.sqlite3",
+        )
+        application.withdraw()
+        try:
+            application.selected_who = "artist-1"
+            Populators.populate_recent_files_treeview(
+                application,
+                [
+                    {
+                        "filepath": "/share/own-recent.blend",
+                        "checked_out_by": "artist-2",
+                        "metadata": {},
+                        "opened_at": "2026-12-02T10:00:00+00:00",
+                        "values": (
+                            "own-recent.blend",
+                            "artist-1",
+                            "2026-12-02",
+                            "WIP",
+                        ),
+                    },
+                    {
+                        "filepath": "/share/other-recent.blend",
+                        "checked_out_by": "artist-1",
+                        "metadata": {},
+                        "opened_at": "2026-12-02T09:00:00+00:00",
+                        "values": (
+                            "other-recent.blend",
+                            "artist-2",
+                            "2026-12-02",
+                            "WIP",
+                        ),
+                    },
+                ],
+            )
+
+            tags_by_file = {
+                application.recent_files_treeview.item(item, "values")[0]:
+                    application.recent_files_treeview.item(item, "tags")
+                for item in application.recent_files_treeview.get_children("")
+            }
+            self.assertEqual(
+                tags_by_file["own-recent.blend"],
+                ("own_recent_file",),
+            )
+            self.assertEqual(tags_by_file["other-recent.blend"], ())
+        finally:
+            application.destroy()
+            workspace.close()
+
     def test_settings_connection_form_connects_to_local_test_remote(self):
         self._require_tk()
         workspace = GitTestHarnessWorkspace()

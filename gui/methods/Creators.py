@@ -554,6 +554,11 @@ class CreatorsMaintab:
             selectmode="browse",
             height=8,
         )
+        treeview.tag_configure(
+            "own_recent_file",
+            background="#1f4d2e",
+            foreground="#ffffff",
+        )
         treeview.column("Status", width=70, minwidth=60, stretch=False)
         treeview.column("Date", width=100, minwidth=90, stretch=True)
         treeview.column("Artist", width=85, minwidth=70, stretch=False)

@@ -11,9 +11,13 @@
 - [x] Moved Details column to first position
 - [x] On populate or update, sort by Details so versions are grouped together
 
-#### Currently Checkedout table
+#### Currently Checked-Out table
 - [x] **P1** Highlight this user's checkout, if exists- dark green background
 
+#### Recent Files table
+- [x] **P1** Highlight mine with dark green background
+
+----------
 
 ## Fossa 2.3 (Dec 2)
 ### Bugs

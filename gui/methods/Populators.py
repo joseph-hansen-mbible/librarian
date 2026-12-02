@@ -727,16 +727,30 @@ class Populators:
         ref.recent_file_checkout_owners = {}
         ref.recent_file_metadata = {}
         visible_items = set()
+        selected_who = getattr(ref, "selected_who", None)
         for index, row in enumerate(rows or []):
             filepath = row["filepath"]
             values = row["values"]
+            tags = (
+                ("own_recent_file",)
+                if selected_who is not None
+                and len(values) > 1
+                and values[1] == selected_who
+                else ()
+            )
             item_id = hashlib.sha256(
                 f"{values[1]}\0{filepath}".encode("utf-8")
             ).hexdigest()
             if treeview.exists(item_id):
-                treeview.item(item_id, values=values)
+                treeview.item(item_id, values=values, tags=tags)
             else:
-                treeview.insert("", "end", iid=item_id, values=values)
+                treeview.insert(
+                    "",
+                    "end",
+                    iid=item_id,
+                    values=values,
+                    tags=tags,
+                )
             visible_items.add(item_id)
             ref.recent_file_paths[item_id] = filepath
             ref.recent_file_checkout_owners[item_id] = row["checked_out_by"]
