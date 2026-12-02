@@ -1,7 +1,7 @@
 from pathlib import Path
 from tkinter import messagebox
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import ttk
 import uuid
 
 from methods.CreatorsProjectApprovals import CreatorsProjectApprovals
@@ -200,11 +200,17 @@ class CreatorsProjects:
         return projects_tab
 
     @staticmethod
-    def show_project_change_approval_dialog(ref, change, on_decision):
+    def show_project_change_approval_dialog(
+        ref,
+        change,
+        on_decision,
+        on_close=None,
+    ):
         CreatorsProjectApprovals.show_project_change_approval_dialog(
             ref,
             change,
             on_decision,
+            on_close=on_close,
         )
 
     @staticmethod
@@ -218,7 +224,21 @@ class CreatorsProjects:
         name_var = tk.StringVar()
         project_code_var = tk.StringVar()
         status_var = tk.StringVar(value=Status.NOT_STARTED.value)
-        directory_var = tk.StringVar()
+        network_root = ref.network_base_path_variable.get().strip()
+        folder_preview_var = tk.StringVar(value=network_root)
+
+        def update_folder_preview(*_args):
+            name = name_var.get().strip()
+            if name and network_root:
+                folder_preview_var.set(
+                    str(Path(network_root).expanduser() / name)
+                )
+            elif network_root:
+                folder_preview_var.set(network_root)
+            else:
+                folder_preview_var.set("Configure Network Folder in Settings")
+
+        name_var.trace_add("write", update_folder_preview)
 
         ttk.Label(dialog, text="Name").grid(
             row=0,
@@ -278,32 +298,41 @@ class CreatorsProjects:
             padx=10,
             pady=4,
         )
-        ttk.Label(dialog, text="Directory").grid(
+        ttk.Label(dialog, text="Project folder").grid(
             row=3,
             column=0,
             sticky="w",
             padx=10,
             pady=4,
         )
-        ttk.Entry(dialog, textvariable=directory_var, width=32).grid(
+        ttk.Label(
+            dialog,
+            textvariable=folder_preview_var,
+            wraplength=480,
+            anchor="w",
+        ).grid(
             row=3,
             column=1,
-            sticky="ew",
-            padx=(10, 4),
+            columnspan=2,
+            sticky="w",
+            padx=10,
             pady=4,
         )
-        ttk.Button(
+        ttk.Label(
             dialog,
-            text="Browse",
-            command=lambda: CreatorsProjects.choose_project_directory(
-                dialog,
-                directory_var,
-            ),
-        ).grid(row=3, column=2, padx=(0, 10), pady=4)
+            text="Fossa creates this folder under the configured Network Folder.",
+        ).grid(
+            row=4,
+            column=1,
+            columnspan=2,
+            sticky="w",
+            padx=10,
+            pady=(0, 4),
+        )
 
         button_row = ttk.Frame(dialog)
         button_row.grid(
-            row=4,
+            row=5,
             column=0,
             columnspan=3,
             sticky="e",
@@ -324,31 +353,34 @@ class CreatorsProjects:
                 name_var.get(),
                 project_code_var.get(),
                 status_var.get(),
-                directory_var.get(),
             ),
         ).pack(side="right")
         dialog.columnconfigure(1, weight=1)
         name_entry.focus_set()
 
     @staticmethod
-    def choose_project_directory(parent, directory_var):
-        directory = filedialog.askdirectory(
-            parent=parent,
-            title="Select project directory",
-            mustexist=True,
-        )
-        if directory:
-            directory_var.set(directory)
+    def _project_folder_path(network_root, project_name):
+        project_name = project_name.strip()
+        if (
+            not project_name
+            or project_name in {".", ".."}
+            or any(character in project_name for character in '<>:"/\\|?*')
+            or project_name.endswith((".", " "))
+        ):
+            raise ValueError("Project name must be a valid folder name.")
+        if not isinstance(network_root, str) or not network_root.strip():
+            raise ValueError("Configure Network Folder in Settings.")
+        return Path(network_root).expanduser().resolve() / project_name
 
     @staticmethod
-    def save_new_project(ref, dialog, name, project_code, status, directory_path):
+    def save_new_project(ref, dialog, name, project_code, status):
         name = name.strip()
         project_code = project_code.strip()
-        directory_path = directory_path.strip()
-        if not name or not project_code or not directory_path:
+        created_directory = False
+        if not name or not project_code:
             messagebox.showerror(
                 "Invalid project",
-                "Enter a project name and code, and choose a directory.",
+                "Enter a project name and code.",
                 parent=dialog,
             )
             return
@@ -360,18 +392,42 @@ class CreatorsProjects:
                 allow_empty=False,
             )
             project_status = Status(status)
-            directory_path = str(Path(directory_path).expanduser().resolve())
+            network_root = ref.network_base_path_variable.get().strip()
+            project_directory = CreatorsProjects._project_folder_path(
+                network_root,
+                name,
+            )
+            if not project_directory.parent.is_dir():
+                raise ValueError(
+                    f"Configured Network Folder does not exist: "
+                    f"{project_directory.parent}"
+                )
+            directory_path = str(project_directory)
             project = Project(
                 name,
                 project_status,
                 directory_path,
                 project_code=project_code,
             )
-            if not Path(directory_path).is_dir():
-                raise ValueError("Choose an existing project directory.")
             if not ref.selected_who:
                 raise ValueError("Select Who Am I before creating a project.")
             repository = getattr(ref, "git_repository", None)
+            if repository is None and (
+                not ref.database_connected or ref.database is None
+            ):
+                raise ConnectionError("The database is not connected.")
+
+            if project_directory.exists():
+                if not project_directory.is_dir():
+                    raise ValueError("The project folder path is not a directory.")
+            else:
+                if not project_directory.parent.is_dir():
+                    raise ValueError(
+                        "The parent of the project folder must already exist."
+                    )
+                project_directory.mkdir()
+                created_directory = True
+
             if repository is not None:
                 repository.transact_create_project(
                     str(uuid.uuid4()),
@@ -387,9 +443,6 @@ class CreatorsProjects:
                     },
                 )
             else:
-                if not ref.database_connected or ref.database is None:
-                    raise ConnectionError("The database is not connected.")
-
                 from workers import core
 
                 worker = core.FossaWorker(
@@ -403,9 +456,18 @@ class CreatorsProjects:
                 finally:
                     worker.Destroy()
         except (OSError, ValueError, RuntimeError, ConnectionError) as error:
+            error_message = str(error)
+            if created_directory:
+                try:
+                    project_directory.rmdir()
+                except OSError as cleanup_error:
+                    error_message += (
+                        f"\nThe new project folder could not be removed: "
+                        f"{cleanup_error}"
+                    )
             messagebox.showerror(
                 "Could not create project",
-                str(error),
+                error_message,
                 parent=dialog,
             )
             return

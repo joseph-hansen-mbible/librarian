@@ -7,6 +7,59 @@ from objects.Project import Project, Status
 
 class CreatorsMaintab:
     @staticmethod
+    def create_git_menu(ref):
+        menu_bar = tk.Menu(ref, tearoff=False)
+        appearance_menu = tk.Menu(menu_bar, tearoff=False)
+        appearance_menu.add_command(
+            label="Increase Font Size",
+            command=ref.increase_font_size,
+        )
+        appearance_menu.add_command(
+            label="Decrease Font Size",
+            command=ref.decrease_font_size,
+        )
+        menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
+        settings_menu = tk.Menu(menu_bar, tearoff=False)
+        settings_menu.add_command(
+            label="Settings",
+            command=ref._show_settings,
+        )
+        menu_bar.add_cascade(label="Settings", menu=settings_menu)
+        tools_menu = tk.Menu(menu_bar, tearoff=False)
+        tools_menu.add_command(label="Refresh", command=ref.refresh_git_state)
+        tools_menu.add_command(
+            label="Fix Crashed Checkouts",
+            command=ref._show_checkouts,
+        )
+        tools_menu.add_command(
+            label="Show Approval Log",
+            command=ref._show_approval_log,
+        )
+        tools_menu.add_command(
+            label="Open Records",
+            command=lambda: ref._show_git_log("Fossa Records"),
+        )
+        tools_menu.add_command(
+            label="Diagnose Git Metadata Storage",
+            command=ref._show_storage_diagnostic,
+        )
+        tools_menu.add_command(
+            label="Process Pending Metadata",
+            command=ref._process_pending_metadata,
+        )
+        tools_menu.add_command(
+            label="Restart Fossa",
+            command=ref._confirm_restart,
+        )
+        tools_menu.add_command(
+            label="Pending Approvals",
+            command=ref._show_pending_approvals,
+        )
+        menu_bar.add_cascade(label="Tools", menu=tools_menu)
+        ref.configure(menu=menu_bar)
+        return menu_bar
+
+    @staticmethod
     def setup_main_window(root):
         root.title("Fossa - MOTB Art Team")
         return root
@@ -316,12 +369,12 @@ class CreatorsMaintab:
         treeview.column("Status", width=100, stretch=False)
         treeview.column("Details", width=220, stretch=True)
         treeview.column("Checklist", width=100, stretch=False)
-        treeview.column("UA", width=50, stretch=False)
+        treeview.column("UA", width=95, stretch=False)
         treeview.column("Version", width=60, stretch=False)
         for column in columns:
             treeview.heading(
                 column,
-                text=column,
+                text="Approvals" if column == "UA" else column,
                 command=lambda _column=column: Filters.sort_all_files_treeview(
                     ref, _column, False
                 ),

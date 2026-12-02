@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import os
 
 from db.git_metadata_prototype import (
     GitMetadataConflict,
     GitMetadataError,
 )
+from gui.objects.BlenderFile import infer_file_metadata
 
 
 class GitMetadataBridgeProcessor:
@@ -35,16 +37,47 @@ class GitMetadataBridgeProcessor:
     def _process(self, request):
         request_id = request["request_id"]
         try:
+            if request["action"] == "checkout":
+                filepath = self._required_text(request["payload"], "filepath")
+                state = self.repository.read()
+                request["_is_all_files_entry"] = self._is_managed_filepath(
+                    state,
+                    filepath,
+                )
             result = self._dispatch(request)
         except GitMetadataConflict as error:
-            self.bridge.fail(request_id, error)
+            self.bridge.fail(
+                request_id,
+                error,
+                details=(
+                    {"managed": True}
+                    if request.get("_is_all_files_entry") is True
+                    else None
+                ),
+            )
         except GitMetadataError as error:
             if request["retry_offline"]:
                 self.bridge.defer(request_id, error)
             else:
-                self.bridge.fail(request_id, error)
+                self.bridge.fail(
+                    request_id,
+                    error,
+                    details=(
+                        {"managed": True}
+                        if request.get("_is_all_files_entry") is True
+                        else None
+                    ),
+                )
         except (OSError, TypeError, ValueError) as error:
-            self.bridge.fail(request_id, error)
+            self.bridge.fail(
+                request_id,
+                error,
+                details=(
+                    {"managed": True}
+                    if request.get("_is_all_files_entry") is True
+                    else None
+                ),
+            )
         else:
             self.bridge.complete(request_id, result)
 
@@ -53,13 +86,42 @@ class GitMetadataBridgeProcessor:
         payload = request["payload"]
         operation_id = request["request_id"]
         if action == "checkout":
-            artist = self._required_text(payload, "artist")
             filepath = self._required_text(payload, "filepath")
-            self.repository.transact_checkout(operation_id, artist, filepath)
+            is_all_files_entry = request.get("_is_all_files_entry")
+            if is_all_files_entry is None:
+                state = self.repository.read()
+                is_all_files_entry = self._is_managed_filepath(state, filepath)
+            if not is_all_files_entry:
+                return {
+                    "filepath": filepath,
+                    "managed": False,
+                    "file_metadata": {},
+                }
+            artist = self._required_text(payload, "artist")
+            self.repository.transact_checkout(
+                operation_id,
+                artist,
+                filepath,
+                initial_metadata=infer_file_metadata(filepath),
+            )
             state = self.repository.read_local()
             files = state.get("files", {})
             file_metadata = files.get(filepath, {}) if isinstance(files, dict) else {}
-            return {"filepath": filepath, "file_metadata": deepcopy(file_metadata)}
+            return {
+                "filepath": filepath,
+                "managed": True,
+                "file_metadata": deepcopy(file_metadata),
+            }
+        if action == "register_file":
+            metadata = payload.get("metadata")
+            if not isinstance(metadata, dict):
+                raise ValueError("Bridge payload requires file metadata")
+            self.repository.transact_register_file_metadata(
+                operation_id,
+                self._required_text(payload, "filepath"),
+                metadata,
+            )
+            return {"registered": True}
         if action == "file_metadata":
             self.repository.transact_update_file_metadata(
                 operation_id,
@@ -114,6 +176,33 @@ class GitMetadataBridgeProcessor:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Bridge payload requires non-empty {name!r}")
         return value.strip()
+
+    @staticmethod
+    def _is_managed_filepath(state, filepath):
+        normalized_filepath = os.path.normcase(os.path.normpath(filepath))
+        known_paths = set()
+        files = state.get("files", {})
+        if isinstance(files, dict):
+            known_paths.update(path for path in files if isinstance(path, str))
+        artists = state.get("artists", {})
+        if isinstance(artists, dict):
+            for artist_state in artists.values():
+                if not isinstance(artist_state, dict):
+                    continue
+                current_file = artist_state.get("current_file")
+                if isinstance(current_file, str) and current_file:
+                    known_paths.add(current_file)
+                recent_files = artist_state.get("recent_files", [])
+                if isinstance(recent_files, list):
+                    known_paths.update(
+                        path
+                        for path in recent_files
+                        if isinstance(path, str) and path
+                    )
+        return any(
+            os.path.normcase(os.path.normpath(path)) == normalized_filepath
+            for path in known_paths
+        )
 
     @staticmethod
     def _record_open_failure(state, artist, filepath, message):

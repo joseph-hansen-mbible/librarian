@@ -177,6 +177,59 @@ class GitMetadataPrototypeTests(unittest.TestCase):
         )
         self.assertNotIn("artist-1", artists)
 
+    def test_checkout_records_recent_open_timestamp(self):
+        repository = self.repositories[0]
+        filepath = r"\\share\project\asset.blend"
+
+        repository.transact_checkout(
+            "checkout-with-open-time",
+            "artist-1",
+            filepath,
+        )
+
+        artist = repository.read()["artists"]["artist-1"]
+        self.assertIn(filepath, artist["recent_files"])
+        self.assertRegex(
+            artist["recent_file_opened_at"][filepath],
+            r"^\d{4}-\d{2}-\d{2}T",
+        )
+
+    def test_crashed_checkout_release_is_targeted_and_audited(self):
+        repository, _second, observer = self.repositories
+        filepath = r"\\share\project\asset.blend"
+        repository.transact_checkout(
+            "checkout-before-crash",
+            "artist-1",
+            filepath,
+        )
+
+        repository.transact_release_crashed_checkout(
+            "release-crashed-checkout",
+            "artist-1",
+            filepath,
+            "artist-2",
+        )
+
+        state = observer.read()
+        self.assertEqual(state["artists"]["artist-1"]["current_file"], "")
+        self.assertFalse(state["artists"]["artist-1"]["blender_open"])
+        self.assertEqual(
+            state["checkout_releases"][-1]["reason"],
+            "crashed_blender",
+        )
+        self.assertEqual(
+            state["checkout_releases"][-1]["released_by"],
+            "artist-2",
+        )
+        self.assertTrue(state["checkout_releases"][-1]["released_at"])
+        with self.assertRaises(GitMetadataConflict):
+            repository.transact_release_crashed_checkout(
+                "release-stale-checkout",
+                "artist-1",
+                filepath,
+                "artist-2",
+            )
+
     def test_increment_moves_checkout_and_records_metadata_without_touching_assets(self):
         repository, _second, observer = self.repositories
         source = r"\\share\project\asset_01.blend"
@@ -201,6 +254,165 @@ class GitMetadataPrototypeTests(unittest.TestCase):
         self.assertEqual(state["files"][target]["notes"], "saved by Blender")
         self.assertEqual(self.asset.read_bytes(), b"untouched blender asset")
 
+    def test_ssot_copy_requires_two_distinct_approvals_and_keeps_wip(self):
+        repository, _second, observer = self.repositories
+        source = r"\\share\project\AB_CharModel_Hero_wip_01.blend"
+        repository.transact_checkout("ssot-checkout", "artist-1", source)
+        repository.transact_update_file_metadata(
+            "ssot-checklist",
+            "artist-1",
+            source,
+            checklist={"Ready": True},
+            notes="approved notes",
+        )
+        repository.transact_request_ssot_unlock(
+            "ssot-request",
+            "artist-1",
+            source,
+        )
+
+        first_approval = repository.transact_approve_ssot_unlock(
+            "ssot-approval-one",
+            source,
+            "artist-2",
+        )
+        self.assertEqual(first_approval["approval_count"], 1)
+        self.assertIsNone(first_approval["promotion"])
+        with self.assertRaises(GitMetadataConflict):
+            repository.transact_approve_ssot_unlock(
+                "ssot-duplicate-approval",
+                source,
+                "artist-2",
+            )
+        second_approval = repository.transact_approve_ssot_unlock(
+            "ssot-approval-two",
+            source,
+            "artist-3",
+        )
+        promotion = second_approval["promotion"]
+        self.assertEqual(
+            promotion["target_filepath"],
+            r"\\share\project\AB_CharModel_Hero_ssot_01.blend",
+        )
+        self.assertEqual(promotion["approved_by"], "artist-3")
+
+        repository.transact_complete_ssot_copy(
+            "ssot-copy-complete",
+            source,
+            promotion["target_filepath"],
+            promotion["promotion_id"],
+        )
+
+        state = observer.read()
+        self.assertNotEqual(
+            state["files"][source].get("status", "wip"),
+            "ssot",
+        )
+        self.assertTrue(state["files"][source]["unlock_ssot_ready"])
+        self.assertEqual(
+            state["files"][promotion["target_filepath"]]["status"],
+            "ssot",
+        )
+        self.assertEqual(
+            state["files"][promotion["target_filepath"]]["notes"],
+            "approved notes",
+        )
+        self.assertEqual(
+            state["ssot_promotions"][-1]["approved_by"],
+            "artist-3",
+        )
+
+    def test_ssot_unlock_requires_complete_checklist_and_rejects_self_vote(self):
+        repository = self.repositories[0]
+        source = r"\\share\project\asset_wip_01.blend"
+        repository.transact_checkout("ssot-incomplete-checkout", "artist-1", source)
+        repository.transact_update_file_metadata(
+            "ssot-incomplete-checklist",
+            "artist-1",
+            source,
+            checklist={"Ready": False},
+        )
+        with self.assertRaisesRegex(GitMetadataConflict, "checklist must be complete"):
+            repository.transact_request_ssot_unlock(
+                "ssot-incomplete-request",
+                "artist-1",
+                source,
+            )
+        repository.transact_update_file_metadata(
+            "ssot-complete-checklist",
+            "artist-1",
+            source,
+            checklist={"Ready": True},
+        )
+        repository.transact_request_ssot_unlock(
+            "ssot-complete-request",
+            "artist-1",
+            source,
+        )
+        with self.assertRaisesRegex(GitMetadataConflict, "cannot approve their own"):
+            repository.transact_approve_ssot_unlock(
+                "ssot-self-approval",
+                source,
+                "artist-1",
+            )
+        repository.transact_reject_ssot_unlock(
+            "ssot-rejection",
+            source,
+            "artist-2",
+        )
+        metadata = repository.read()["files"][source]
+        self.assertFalse(metadata["unlock_requested"])
+        self.assertEqual(
+            metadata["ssot_unlock_history"][-1]["status"],
+            "rejected",
+        )
+        self.assertEqual(
+            metadata["ssot_unlock_history"][-1]["rejections"],
+            ["artist-2"],
+        )
+
+    def test_ssot_request_is_allowed_after_checkin_but_not_during_another_checkout(self):
+        repository = self.repositories[0]
+        completed_file = r"\\share\project\completed_wip_01.blend"
+        repository.transact_checkout(
+            "ssot-completed-checkout",
+            "artist-1",
+            completed_file,
+            initial_metadata={"checklist": {"Ready": True}},
+        )
+        repository.transact_checkin(
+            "ssot-completed-checkin",
+            "artist-1",
+            completed_file,
+        )
+
+        repository.transact_request_ssot_unlock(
+            "ssot-request-after-checkin",
+            "artist-2",
+            completed_file,
+        )
+        self.assertEqual(
+            repository.read()["files"][completed_file]["unlock_requested_by"],
+            "artist-2",
+        )
+
+        active_file = r"\\share\project\active_wip_01.blend"
+        repository.transact_checkout(
+            "ssot-active-checkout",
+            "artist-3",
+            active_file,
+            initial_metadata={"checklist": {"Ready": True}},
+        )
+        with self.assertRaisesRegex(
+            GitMetadataConflict,
+            "Another artist currently has this Blender file checked out",
+        ):
+            repository.transact_request_ssot_unlock(
+                "ssot-request-during-other-checkout",
+                "artist-2",
+                active_file,
+            )
+
     def test_concurrent_approvals_replay_and_retain_both_reviewers(self):
         first, second, observer = self.repositories
         original_push = first._push
@@ -222,14 +434,17 @@ class GitMetadataPrototypeTests(unittest.TestCase):
             required_approvals=3,
         )
 
-        request = observer.read()["projects"]["project-1"]["pending_change"]
+        project = observer.read()["projects"]["project-1"]
+        request = project["change_history"][-1]
         self.assertEqual(
             request["approvals"],
             ["reviewer-zero", "reviewer-two", "reviewer-one"],
         )
         self.assertEqual(request["status"], "approved")
+        self.assertTrue(request["decided_at"])
+        self.assertIsNone(project["pending_change"])
         self.assertEqual(
-            observer.read()["projects"]["project-1"]["structure"]["status"],
+            project["structure"]["status"],
             "Active",
         )
 
@@ -254,14 +469,33 @@ class GitMetadataPrototypeTests(unittest.TestCase):
                 required_approvals=3,
             )
 
-        request = observer.read()["projects"]["project-1"]["pending_change"]
+        project = observer.read()["projects"]["project-1"]
+        request = project["change_history"][-1]
         self.assertEqual(request["status"], "rejected")
         self.assertEqual(request["approvals"], ["reviewer-zero"])
         self.assertEqual(request["rejections"], ["reviewer-two"])
+        self.assertTrue(request["decided_at"])
+        self.assertIsNone(project["pending_change"])
         self.assertEqual(
-            observer.read()["projects"]["project-1"]["structure"]["status"],
+            project["structure"]["status"],
             "Not Started",
         )
+        base = project["structure"]
+        observer.transact_submit_project_change(
+            "submit-after-rejection",
+            "project-1",
+            "request-after-rejection",
+            "artist-next",
+            base,
+            {**base, "status": "Active"},
+        )
+        project = observer.read()["projects"]["project-1"]
+        self.assertEqual(len(project["change_history"]), 1)
+        self.assertEqual(
+            project["change_history"][0]["status"],
+            "rejected",
+        )
+        self.assertTrue(project["pending_change"]["requested_at"])
 
     def test_project_creation_edit_and_approval_across_three_clients(self):
         creator, reviewer_one, reviewer_two = self.repositories
@@ -313,9 +547,12 @@ class GitMetadataPrototypeTests(unittest.TestCase):
 
         project = creator.read()["projects"]["new-project"]
         self.assertEqual(project["structure"], proposal)
-        self.assertEqual(project["pending_change"]["status"], "approved")
+        self.assertIsNone(project["pending_change"])
+        self.assertEqual(project["change_history"][-1]["status"], "approved")
+        self.assertTrue(project["change_history"][-1]["requested_at"])
+        self.assertTrue(project["change_history"][-1]["decided_at"])
         self.assertEqual(
-            project["pending_change"]["approvals"],
+            project["change_history"][-1]["approvals"],
             ["artist-2", "artist-3"],
         )
 

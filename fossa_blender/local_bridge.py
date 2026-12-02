@@ -27,7 +27,7 @@ def fossa_app_data_path():
 
 
 class LocalMetadataBridge:
-    """Durable local-only queue between Fossa and the Blender add-on."""
+    """Durable local-only queue between Fossa and Blender startup scripts."""
 
     def __init__(self, database_path=None):
         self.database_path = (
@@ -175,11 +175,16 @@ class LocalMetadataBridge:
     def complete(self, request_id, result):
         return self._finish(request_id, "completed", {"result": result})
 
-    def fail(self, request_id, error):
+    def fail(self, request_id, error, *, details=None):
+        response = {"error": str(error)}
+        if details is not None:
+            if not isinstance(details, dict):
+                raise ValueError("Bridge failure details must be an object")
+            response.update(details)
         return self._finish(
             request_id,
             "failed",
-            {"error": str(error)},
+            response,
         )
 
     def defer(self, request_id, error):

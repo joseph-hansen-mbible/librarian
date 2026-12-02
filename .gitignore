@@ -5,3 +5,5 @@ whoami/.whoami
 *whoami/*.whoami
 whoami/.whoami
 /tests
+/dist
+/build

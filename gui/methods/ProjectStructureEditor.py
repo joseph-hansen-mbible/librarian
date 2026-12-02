@@ -63,8 +63,11 @@ class ProjectStructureEditor:
         ):
             try:
                 self.ref.clear_project_structure_draft(self.project.id)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as error:
+                raise OSError(
+                    "The saved project draft is stale and could not be removed. "
+                    "Your project structure was not changed."
+                ) from error
             cached = None
         self.base_structure = deepcopy(canonical)
         self.draft = {
