@@ -4,7 +4,6 @@ _Fix bugs first!!!!_
 ## Features
 _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 - [ ] **P3** Auto-reconnect to network drive if disconnected. Not sure about feasibility- needs to work on MacOS for sure, other OS don't matter as much. Is it even possible? Will need to research. What if the Settings have fields for the SMB fields (location, username, password)? Settings are only saved locally, but I should probably still encrypt that in storage, at least username/password
-- [ ] **P2** Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein 
 - [ ] **P3** Project Reports: Status Report- printable table, WIP/SSOT status of everything, characters, levels, settings, props. No files exist for that thing- Not Started status. Generate as PDF.
 
 ## UI Improvements
@@ -24,6 +23,7 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 ## Fossa 2.4 (Jan 2)
 ### Features
 - [x] If it's not already open, open Pending Approvals window every morning at {time} - choosable between 7-9 AM. Probably need a time-zone selection in settings also. 
+- [x] Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein
 
 ### UI Improvements
 #### All Files table
