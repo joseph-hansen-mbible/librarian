@@ -8,6 +8,7 @@
 #### All Files table
 - [x] Checklist tooltips: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
 - [x] Project column is way too wide by default, make same default width as Status
+- [x] Moved Details column to first position
 
 ## Fossa 2.3 (Dec 2)
 ### Bugs
