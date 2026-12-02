@@ -261,13 +261,13 @@ class CreatorsMaintab:
     @staticmethod
     def create_recent_files_tree_frame(ref):
         tree_frame = ttk.Frame(ref.recent_files_frame)
-        tree_frame.pack(side='top', fill='x')
+        tree_frame.pack(side='top', fill='both', expand=True)
         return tree_frame
 
     @staticmethod
     def create_recent_files_note_frame(ref):
         notes_frame = ttk.Frame(ref.recent_files_frame)
-        notes_frame.pack(side='top', fill='both', expand=True, pady=(5, 0))
+        notes_frame.pack(side='top', fill='x', expand=False, pady=(5, 0))
 
         ttk.Label(
             notes_frame,
@@ -278,13 +278,14 @@ class CreatorsMaintab:
 
         notes_text = tk.Text(
             notes_frame,
-            height=4,
+            height=6,
             wrap='word',
             font=ref.treeview_font,
             state='disabled',
             exportselection=False,
             takefocus=False,
             bg="#2B2D32",
+            selectborderwidth=0,
             
         )
         notes_scrollbar = ttk.Scrollbar(
@@ -293,7 +294,7 @@ class CreatorsMaintab:
             command=notes_text.yview,
         )
         notes_text.configure(yscrollcommand=notes_scrollbar.set)
-        notes_text.pack(side='left', fill='both', expand=True)
+        notes_text.pack(side='left', fill='x', expand=True)
         notes_scrollbar.pack(side='right', fill='y')
 
         ref.recent_files_notes_text = notes_text
@@ -582,7 +583,7 @@ class CreatorsMaintab:
             command=treeview.yview,
         )
         treeview.configure(yscrollcommand=v_scrollbar.set)
-        treeview.pack(side='left', fill='x', expand=True, anchor='w')
+        treeview.pack(side='left', fill='both', expand=True, anchor='w')
         v_scrollbar.pack(side='right', fill='y')
 
         ref.recent_files_treeview = treeview

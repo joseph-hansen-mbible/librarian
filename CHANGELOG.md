@@ -12,10 +12,11 @@
 - [x] On populate or update, sort by Details so versions are grouped together
 
 #### Currently Checked-Out table
-- [x] **P1** Highlight this user's checkout, if exists- dark green background
+- [x] Highlight this user's checkout, if exists- dark green background
 
 #### Recent Files table
-- [x] **P1** Highlight mine with dark green background
+- [x] Highlight mine with dark green background
+- [x] Fix note section height
 
 ----------
 
