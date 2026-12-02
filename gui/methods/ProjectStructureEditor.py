@@ -1,7 +1,8 @@
 from copy import deepcopy
+from pathlib import Path
 import sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 import uuid
 
 from db.project_structure import ProjectStructure
@@ -39,7 +40,32 @@ class ProjectStructureEditor:
             "props": list(self.project.props),
             "status": self.project.status.value,
             "project_code": self.project.project_code,
+            "script_path": self.project.script_path,
+            "storyboard_path": self.project.storyboard_path,
         }
+
+    @staticmethod
+    def validate_shared_file_path(filepath, network_root, label):
+        if not isinstance(filepath, str) or not filepath.strip():
+            raise ValueError(f"Choose a shared-drive file for {label}.")
+        if not isinstance(network_root, str) or not network_root.strip():
+            raise ValueError("Configure Network Folder in Settings.")
+        root = Path(network_root).expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError(f"Configured Network Folder is unavailable: {root}")
+        path = Path(filepath).expanduser().resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(
+                f"{label} must be located under the configured Network Folder."
+            )
+        if path.suffix.casefold() not in ProjectStructure.PROJECT_FILE_EXTENSIONS:
+            extensions = ", ".join(
+                sorted(ProjectStructure.PROJECT_FILE_EXTENSIONS)
+            )
+            raise ValueError(f"{label} must use one of: {extensions}")
+        if not path.is_file():
+            raise ValueError(f"{label} file does not exist: {path}")
+        return path
 
     def _load_draft(self):
         canonical = self._canonical_structure()
@@ -96,6 +122,16 @@ class ProjectStructureEditor:
                 if cached is not None
                 else self.project.project_code
             ),
+            "script_path": (
+                cached.get("script_path", self.project.script_path)
+                if cached is not None
+                else self.project.script_path
+            ),
+            "storyboard_path": (
+                cached.get("storyboard_path", self.project.storyboard_path)
+                if cached is not None
+                else self.project.storyboard_path
+            ),
         }
         return True
 
@@ -104,8 +140,8 @@ class ProjectStructureEditor:
         self.dialog = tk.Toplevel(ref.projects_tab)
         self.dialog.title(f"Project Structure - {self.project.name}")
         self.dialog.transient(ref.projects_tab)
-        self.dialog.geometry("1250x560")
-        self.dialog.minsize(1000, 420)
+        self.dialog.geometry("1250x650")
+        self.dialog.minsize(1000, 500)
         self.dialog.grab_set()
 
         status_frame = ttk.Frame(self.dialog)
@@ -146,6 +182,42 @@ class ProjectStructureEditor:
             "<Return>",
             self._update_project_code_draft,
         )
+
+        shared_files_frame = ttk.LabelFrame(
+            self.dialog,
+            text="Shared Project Files",
+            padding=8,
+        )
+        shared_files_frame.pack(fill="x", padx=12, pady=(8, 0))
+        shared_files_frame.columnconfigure(1, weight=1)
+        self.script_path_var = tk.StringVar(value=self.draft["script_path"])
+        self.storyboard_path_var = tk.StringVar(
+            value=self.draft["storyboard_path"]
+        )
+        for row, (label, field, variable) in enumerate(
+            (
+                ("Script", "script_path", self.script_path_var),
+                ("Storyboard", "storyboard_path", self.storyboard_path_var),
+            )
+        ):
+            ttk.Label(shared_files_frame, text=label).grid(
+                row=row,
+                column=0,
+                sticky="w",
+                padx=(2, 8),
+                pady=3,
+            )
+            entry = ttk.Entry(shared_files_frame, textvariable=variable)
+            entry.grid(row=row, column=1, sticky="ew", padx=2, pady=3)
+            entry.bind("<FocusOut>", self._update_project_file_draft)
+            entry.bind("<Return>", self._update_project_file_draft)
+            ttk.Button(
+                shared_files_frame,
+                text="Browse",
+                command=lambda _field=field, _label=label: (
+                    self._choose_project_file(_field, _label)
+                ),
+            ).grid(row=row, column=2, padx=(8, 2), pady=3)
 
         columns = ttk.Frame(self.dialog)
         columns.pack(fill="both", expand=True, padx=8, pady=8)
@@ -289,6 +361,7 @@ class ProjectStructureEditor:
         selected_character=None,
         selected_prop=None,
         setting_name=None,
+        refresh_lists=True,
     ):
         try:
             self.ref.save_project_structure_draft(
@@ -299,6 +372,8 @@ class ProjectStructureEditor:
                     "props": updated["props"],
                     "status": updated["status"],
                     "project_code": updated["project_code"],
+                    "script_path": updated["script_path"],
+                    "storyboard_path": updated["storyboard_path"],
                     "base_structure": self.base_structure,
                     "state": "draft",
                     "request_id": None,
@@ -313,18 +388,73 @@ class ProjectStructureEditor:
             return False
 
         self.draft = updated
-        self._refresh_lists(
-            selected_scene,
-            selected_shot,
-            selected_character,
-            selected_prop,
-            setting_name,
-        )
+        if refresh_lists:
+            self._refresh_lists(
+                selected_scene,
+                selected_shot,
+                selected_character,
+                selected_prop,
+                setting_name,
+            )
         self.ref.project_structure_status_label.configure(
             text="Unsubmitted draft saved locally"
         )
         self.ref.project_structure_discard_button.configure(state="normal")
         return True
+
+    def _choose_project_file(self, field, label):
+        network_root = self.ref.network_base_path_variable.get().strip()
+        try:
+            root = Path(network_root).expanduser().resolve()
+            if not root.is_dir():
+                raise ValueError(
+                    f"Configured Network Folder is unavailable: {root}"
+                )
+        except (OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                "Could not choose shared project file",
+                str(error),
+                parent=self.dialog,
+            )
+            return
+        filepath = filedialog.askopenfilename(
+            parent=self.dialog,
+            title=f"Select {label}",
+            initialdir=str(root),
+            filetypes=(
+                ("Project files", "*.pdf *.ai *.fadein"),
+                ("All files", "*"),
+            ),
+        )
+        if not filepath:
+            return
+        try:
+            filepath = str(
+                self.validate_shared_file_path(
+                    filepath,
+                    network_root,
+                    label,
+                )
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                "Invalid shared project file",
+                str(error),
+                parent=self.dialog,
+            )
+            return
+        variable = (
+            self.script_path_var if field == "script_path"
+            else self.storyboard_path_var
+        )
+        variable.set(filepath)
+        self._update_project_file_draft()
+
+    def _update_project_file_draft(self, _event=None):
+        updated = deepcopy(self.draft)
+        updated["script_path"] = self.script_path_var.get().strip()
+        updated["storyboard_path"] = self.storyboard_path_var.get().strip()
+        self.persist_draft(updated, refresh_lists=False)
 
     def selected_value(self, listbox):
         selection = listbox.curselection()
@@ -586,6 +716,35 @@ class ProjectStructureEditor:
         return True
 
     def _submit_for_approval(self):
+        updated = deepcopy(self.draft)
+        for field, label, variable in (
+            ("script_path", "Script", self.script_path_var),
+            ("storyboard_path", "Storyboard", self.storyboard_path_var),
+        ):
+            value = variable.get().strip()
+            if value and value != getattr(self.project, field):
+                try:
+                    value = str(
+                        self.validate_shared_file_path(
+                            value,
+                            self.ref.network_base_path_variable.get(),
+                            label,
+                        )
+                    )
+                except (OSError, RuntimeError, ValueError) as error:
+                    messagebox.showerror(
+                        f"Invalid {label.lower()} file",
+                        str(error),
+                        parent=self.dialog,
+                    )
+                    return
+            updated[field] = value
+        if updated != self.draft and not self.persist_draft(
+            updated,
+            refresh_lists=False,
+        ):
+            return
+
         project_code = self.project_code_var.get()
         if project_code != self.draft["project_code"]:
             updated = deepcopy(self.draft)

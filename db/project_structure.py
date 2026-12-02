@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 
 class ProjectStructure:
@@ -16,6 +17,7 @@ class ProjectStructure:
     SHOT_NAME_PATTERN = re.compile(r"(?:0[1-9]|[1-9][0-9])[A-Z]?")
     PROJECT_CODE_PATTERN = re.compile(r"[A-Za-z]{2,5}")
     REQUIRED_APPROVALS = 2
+    PROJECT_FILE_EXTENSIONS = frozenset({".pdf", ".ai", ".fadein"})
 
     @classmethod
     def ValidateProjectCode(cls, project_code, allow_empty=True):
@@ -28,6 +30,16 @@ class ProjectStructure:
         return project_code
 
     @classmethod
+    def ValidateProjectFilePath(cls, value, label):
+        if not isinstance(value, str):
+            raise ValueError(f"{label} path must be text")
+        value = value.strip()
+        if value and Path(value).suffix.casefold() not in cls.PROJECT_FILE_EXTENSIONS:
+            extensions = ", ".join(sorted(cls.PROJECT_FILE_EXTENSIONS))
+            raise ValueError(f"{label} path must use one of: {extensions}")
+        return value
+
+    @classmethod
     def Validate(cls, structure):
         if not isinstance(structure, dict):
             raise ValueError("Project structure must be a JSON object")
@@ -37,6 +49,14 @@ class ProjectStructure:
         status = structure.get("status", "Not Started")
         project_code = cls.ValidateProjectCode(
             structure.get("project_code", ""),
+        )
+        script_path = cls.ValidateProjectFilePath(
+            structure.get("script_path", ""),
+            "Script",
+        )
+        storyboard_path = cls.ValidateProjectFilePath(
+            structure.get("storyboard_path", ""),
+            "Storyboard",
         )
         if (
             not isinstance(scenes, list)
@@ -112,6 +132,8 @@ class ProjectStructure:
             "props": normalized_props,
             "status": status,
             "project_code": project_code,
+            "script_path": script_path,
+            "storyboard_path": storyboard_path,
         }
 
     @staticmethod
@@ -193,6 +215,8 @@ class ProjectStructure:
                     "project_code",
                     default_project_code,
                 ),
+                "script_path": structure.get("script_path", ""),
+                "storyboard_path": structure.get("storyboard_path", ""),
             }
         )
 

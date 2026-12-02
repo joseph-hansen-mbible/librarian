@@ -47,6 +47,11 @@ class FossaApp(
         References.__init__(self)
         self.main_window = self
         self.show_checklist_percentages_var = tk.BooleanVar(self, value=False)
+        self.check_pending_approval_time_var = tk.StringVar(
+            self,
+            value="08:00",
+        )
+        self.timezone_name_var = tk.StringVar(self, value="")
         self.repository = repository
         self.git_repository = repository
         self.test_harness = test_harness

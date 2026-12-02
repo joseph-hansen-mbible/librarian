@@ -1,4 +1,7 @@
 from copy import deepcopy
+import os
+import subprocess
+import sys
 import tkinter as tk
 from tkinter import messagebox
 import uuid
@@ -45,6 +48,12 @@ class CreatorsProjectDetails:
         )
         ref.project_details_directory_path.configure(text=project.directory_path)
         ref.project_status_menu.configure(state="readonly")
+        ref.project_script_button.configure(
+            state="normal" if project.script_path else "disabled"
+        )
+        ref.project_storyboard_button.configure(
+            state="normal" if project.storyboard_path else "disabled"
+        )
         for listbox in structure_listboxes:
             listbox.delete(0, tk.END)
         for character in project.characters:
@@ -92,6 +101,8 @@ class CreatorsProjectDetails:
             "props": project.props,
             "status": project.status.value,
             "project_code": project.project_code,
+            "script_path": project.script_path,
+            "storyboard_path": project.storyboard_path,
         }
         try:
             draft = ref.get_project_structure_draft(project.id)
@@ -206,6 +217,37 @@ class CreatorsProjectDetails:
         button.pack(side="left", fill="x", expand=True)
 
     @staticmethod
+    def open_project_file(ref, field):
+        project = getattr(ref, "selected_project", None)
+        if project is None:
+            return
+        file_fields = {
+            "script_path": ("Script", project.script_path),
+            "storyboard_path": ("Storyboard", project.storyboard_path),
+        }
+        if field not in file_fields:
+            raise ValueError(f"Unknown project file field: {field!r}")
+        label, filepath = file_fields[field]
+        try:
+            path = ProjectStructureEditor.validate_shared_file_path(
+                filepath,
+                ref.network_base_path_variable.get(),
+                label,
+            )
+            if sys.platform == "win32":
+                os.startfile(str(path))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except (OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                f"Could not open {label.lower()}",
+                str(error),
+                parent=ref.projects_tab,
+            )
+
+    @staticmethod
     def discard_project_structure_draft(ref):
         project = getattr(ref, "selected_project", None)
         if project is None:
@@ -312,6 +354,8 @@ class CreatorsProjectDetails:
             "props": list(project.props),
             "status": current_status,
             "project_code": project.project_code,
+            "script_path": project.script_path,
+            "storyboard_path": project.storyboard_path,
         }
         proposed = {
             **base_structure,

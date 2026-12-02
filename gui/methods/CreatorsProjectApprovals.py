@@ -99,6 +99,17 @@ class CreatorsProjectApprovals:
                 f"~ Project status: {current.get('status', 'Not Started')} -> "
                 f"{proposed.get('status', 'Not Started')}"
             )
+        for field, label in (
+            ("script_path", "Script"),
+            ("storyboard_path", "Storyboard"),
+        ):
+            current_path = current.get(field, "")
+            proposed_path = proposed.get(field, "")
+            if current_path != proposed_path:
+                lines.append(
+                    f"~ {label}: {current_path or 'Not set'} -> "
+                    f"{proposed_path or 'Not set'}"
+                )
 
         current_characters = set(current["characters"])
         proposed_characters = set(proposed["characters"])

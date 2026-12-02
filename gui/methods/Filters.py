@@ -5,6 +5,120 @@ import re
 
 class Filters:    
     @staticmethod
+    def checklist_tooltip_text(metadata):
+        if not isinstance(metadata, dict):
+            return None
+        checklist = metadata.get("checklist", {})
+        if not isinstance(checklist, dict):
+            return None
+        outstanding = [
+            str(item)
+            for item, checked in checklist.items()
+            if checked is not True
+        ]
+        if not outstanding:
+            return None
+        return "Outstanding checklist items:\n" + "\n".join(
+            f"- {item}" for item in outstanding
+        )
+
+    @staticmethod
+    def bind_checklist_tooltip(ref, treeview):
+        ref._checklist_tooltip_after_id = None
+        ref._checklist_tooltip_target = None
+        ref._checklist_tooltip_window = None
+        treeview.bind(
+            "<Motion>",
+            lambda event: Filters._on_checklist_motion(ref, treeview, event),
+            add="+",
+        )
+        treeview.bind(
+            "<Leave>",
+            lambda _event: Filters._cancel_checklist_tooltip(ref),
+            add="+",
+        )
+        treeview.bind(
+            "<Button-1>",
+            lambda _event: Filters._cancel_checklist_tooltip(ref),
+            add="+",
+        )
+
+    @staticmethod
+    def _on_checklist_motion(ref, treeview, event):
+        if (
+            treeview.identify_region(event.x, event.y) != "cell"
+            or treeview.identify_column(event.x) != "#6"
+        ):
+            Filters._cancel_checklist_tooltip(ref)
+            return
+        item = treeview.identify_row(event.y)
+        metadata = getattr(ref, "all_files_metadata", {}).get(item, {})
+        text = Filters.checklist_tooltip_text(metadata)
+        if not text:
+            Filters._cancel_checklist_tooltip(ref)
+            return
+        target = (item, text)
+        if target == ref._checklist_tooltip_target:
+            return
+        Filters._cancel_checklist_tooltip(ref)
+        ref._checklist_tooltip_target = target
+        x = event.x_root + 12
+        y = event.y_root + 18
+        ref._checklist_tooltip_after_id = treeview.after(
+            500,
+            lambda: Filters._show_checklist_tooltip(
+                ref,
+                treeview,
+                target,
+                text,
+                x,
+                y,
+            ),
+        )
+
+    @staticmethod
+    def _show_checklist_tooltip(ref, treeview, target, text, x, y):
+        if ref._checklist_tooltip_target != target:
+            return
+        ref._checklist_tooltip_after_id = None
+        tooltip = tk.Toplevel(treeview)
+        tooltip.wm_overrideredirect(True)
+        tk.Label(
+            tooltip,
+            text=text,
+            justify="left",
+            anchor="w",
+            wraplength=420,
+            padx=8,
+            pady=6,
+            background="#25292d",
+            foreground="#eff0f1",
+            relief="solid",
+            borderwidth=1,
+        ).pack()
+        tooltip.wm_geometry(f"+{x}+{y}")
+        ref._checklist_tooltip_window = tooltip
+
+    @staticmethod
+    def _cancel_checklist_tooltip(ref):
+        after_id = getattr(ref, "_checklist_tooltip_after_id", None)
+        if after_id is not None:
+            try:
+                ref.locks_treeview.after_cancel(after_id)
+            except tk.TclError:
+                pass
+        ref._checklist_tooltip_after_id = None
+        ref._checklist_tooltip_target = None
+        tooltip = getattr(ref, "_checklist_tooltip_window", None)
+        if tooltip is not None:
+            try:
+                if tooltip.winfo_exists():
+                    tooltip.destroy()
+            except tk.TclError:
+                pass
+        ref._checklist_tooltip_window = None
+
+    @staticmethod
     def sort_treeview(ref, treeview, column, reverse, item_ids=None, filter_callback=None):
         items = [(treeview.set(item, column), item) for item in treeview.get_children("")]
         items.sort(

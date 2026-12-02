@@ -465,6 +465,7 @@ class CreatorsMaintab:
         ref.locks_treeview = treeview
         ref.all_files_item_ids = []
         ref.all_files_detached_item_ids = set()
+        Filters.bind_checklist_tooltip(ref, treeview)
         ref.all_files_filter_var.trace_add(
             "write",
             lambda *_: Filters.filter_all_files_treeview(ref),

@@ -68,6 +68,27 @@ class CreatorsProjects:
             text="Selecting a status requests two approvals.",
         ).pack(side="left", padx=8)
         project_details_code = ttk.Label(project_details_frame, anchor="w")
+        project_files_frame = ttk.Frame(project_details_frame)
+        project_script_button = ttk.Button(
+            project_files_frame,
+            text="Open Script",
+            state="disabled",
+            command=lambda: CreatorsProjectDetails.open_project_file(
+                ref,
+                "script_path",
+            ),
+        )
+        project_storyboard_button = ttk.Button(
+            project_files_frame,
+            text="Open Storyboard",
+            state="disabled",
+            command=lambda: CreatorsProjectDetails.open_project_file(
+                ref,
+                "storyboard_path",
+            ),
+        )
+        project_script_button.pack(side="left", padx=(0, 5))
+        project_storyboard_button.pack(side="left")
         project_details_directory_path = ttk.Label(
             project_details_frame,
             wraplength=700,
@@ -101,17 +122,24 @@ class CreatorsProjects:
             padx=5,
             pady=3,
         )
+        project_files_frame.grid(
+            row=4,
+            column=0,
+            sticky="w",
+            padx=5,
+            pady=3,
+        )
 
         structure_frame = ttk.Frame(project_details_frame)
         structure_frame.grid(
-            row=4,
+            row=5,
             column=0,
             sticky="nsew",
             padx=5,
             pady=5,
         )
         project_details_frame.grid_columnconfigure(0, weight=1)
-        project_details_frame.grid_rowconfigure(4, weight=1)
+        project_details_frame.grid_rowconfigure(5, weight=1)
         structure_widgets = {}
         structure_titles = ("Characters", "Levels", "Shots", "Props", "Settings")
         for column in range(3):
@@ -141,7 +169,7 @@ class CreatorsProjects:
 
         project_structure_status_label = ttk.Label(project_details_frame, text="")
         project_structure_status_label.grid(
-            row=5,
+            row=6,
             column=0,
             sticky="ew",
             padx=5,
@@ -149,7 +177,7 @@ class CreatorsProjects:
         )
         project_structure_buttons = ttk.Frame(project_details_frame)
         project_structure_buttons.grid(
-            row=6,
+            row=7,
             column=0,
             sticky="ew",
             padx=5,
@@ -177,6 +205,8 @@ class CreatorsProjects:
         ref.project_details_status = project_details_status
         ref.project_details_directory_path = project_details_directory_path
         ref.project_details_code = project_details_code
+        ref.project_script_button = project_script_button
+        ref.project_storyboard_button = project_storyboard_button
         ref.project_status_var = project_status_var
         ref.project_status_menu = project_details_status
         ref.project_structure_status_label = project_structure_status_label
@@ -440,6 +470,8 @@ class CreatorsProjects:
                         "props": project.props,
                         "status": project.status.value,
                         "project_code": project.project_code,
+                        "script_path": project.script_path,
+                        "storyboard_path": project.storyboard_path,
                     },
                 )
             else:

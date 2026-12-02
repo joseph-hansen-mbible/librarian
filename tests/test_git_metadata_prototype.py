@@ -591,6 +591,8 @@ class GitMetadataPrototypeTests(unittest.TestCase):
             "props": [],
             "status": "Not Started",
             "project_code": "AB",
+            "script_path": "",
+            "storyboard_path": "",
         }
         proposal = {
             **initial,
@@ -602,6 +604,8 @@ class GitMetadataPrototypeTests(unittest.TestCase):
                     "settings": ["Kitchen"],
                 }
             ],
+            "script_path": r"\\share\New Project\script.pdf",
+            "storyboard_path": r"\\share\New Project\storyboard.fadein",
         }
         creator.transact_create_project(
             "create-project",
@@ -624,6 +628,12 @@ class GitMetadataPrototypeTests(unittest.TestCase):
             "project-approval-one",
             "new-project",
             "artist-2",
+        )
+        project = creator.read()["projects"]["new-project"]
+        self.assertEqual(project["structure"]["script_path"], "")
+        self.assertEqual(
+            project["pending_change"]["approvals"],
+            ["artist-2"],
         )
         reviewer_two.transact_approval(
             "project-approval-two",

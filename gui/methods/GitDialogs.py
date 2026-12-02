@@ -125,6 +125,7 @@ class GitDialogMethods:
         existing_popup = getattr(self, "_pending_approvals_window", None)
         if existing_popup is not None and existing_popup.winfo_exists():
             existing_popup.lift()
+            self._mark_pending_approval_opened(existing_popup)
             return existing_popup
         try:
             self._state = self.repository.read()
@@ -225,7 +226,18 @@ class GitDialogMethods:
         ).pack(side="right")
 
         populate()
+        self._mark_pending_approval_opened(popup)
         return popup
+
+    def _mark_pending_approval_opened(self, parent):
+        try:
+            self.mark_pending_approval_opened()
+        except (OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not save pending approvals reminder status",
+                str(error),
+                parent=parent,
+            )
 
     def _close_pending_approvals(self, popup):
         if getattr(self, "_pending_approvals_window", None) is popup:

@@ -92,6 +92,8 @@ class Populators:
             props=structure.get("props", []),
             pending_change=pending,
             project_code=str(structure.get("project_code", "")),
+            script_path=structure["script_path"],
+            storyboard_path=structure["storyboard_path"],
         )
         project._id = str(project_id)
         return project

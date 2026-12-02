@@ -1367,7 +1367,9 @@ class GitMetadataRepository:
                 raise GitMetadataConflict(
                     f"Project {project_id!r} does not exist"
                 )
-            current_structure = project.get("structure")
+            current_structure = self._normalize_project_structure(
+                project.get("structure")
+            )
             if current_structure != normalized_base:
                 raise GitMetadataConflict(
                     "Project changed since this proposal was prepared"
@@ -1470,9 +1472,14 @@ class GitMetadataRepository:
                 )
             approvals.append(reviewer)
             if len(approvals) >= threshold:
-                base_structure = request.get("base_structure")
+                base_structure = self._normalize_project_structure(
+                    request.get("base_structure")
+                )
                 proposed_structure = request.get("proposed_structure")
-                if project.get("structure") != base_structure:
+                current_structure = self._normalize_project_structure(
+                    project.get("structure")
+                )
+                if current_structure != base_structure:
                     raise GitMetadataConflict(
                         "Project changed while the proposal was pending"
                     )

@@ -102,6 +102,42 @@ class CreatorsSettings:
         other_frame = ttk.LabelFrame(ref.settings_tab, text="Settings")
         other_frame.pack(fill="x", expand=False, padx=10, pady=10, side="top")
 
+        approval_schedule_frame = ttk.LabelFrame(
+            ref.settings_tab,
+            text="Pending approvals reminder",
+            padding=8,
+        )
+        approval_schedule_frame.pack(
+            fill="x",
+            expand=False,
+            padx=10,
+            pady=(0, 10),
+            side="top",
+        )
+        approval_schedule_frame.columnconfigure(1, weight=1)
+        ttk.Label(
+            approval_schedule_frame,
+            text="Daily time (24-hour HH:MM; blank disables):",
+        ).grid(row=0, column=0, sticky="w", padx=(2, 8), pady=3)
+        ttk.Entry(
+            approval_schedule_frame,
+            textvariable=ref.check_pending_approval_time_var,
+            width=10,
+        ).grid(row=0, column=1, sticky="w", padx=2, pady=3)
+        ttk.Label(
+            approval_schedule_frame,
+            text="Timezone (IANA name; blank uses system timezone):",
+        ).grid(row=1, column=0, sticky="w", padx=(2, 8), pady=3)
+        ttk.Entry(
+            approval_schedule_frame,
+            textvariable=ref.timezone_name_var,
+        ).grid(row=1, column=1, sticky="ew", padx=2, pady=3)
+        ttk.Button(
+            approval_schedule_frame,
+            text="Save Reminder",
+            command=lambda: CreatorsSettings.save_pending_approval_schedule(ref),
+        ).grid(row=0, column=2, rowspan=2, padx=(8, 2), sticky="ns")
+
         other_row = ttk.Frame(other_frame)
         other_row.pack(fill="x", expand=False, padx=5, pady=5)
 
@@ -279,3 +315,17 @@ class CreatorsSettings:
     def save_network_base_path(ref):
         ref.save_network_base_path(ref.network_base_path_variable.get())
         ref.update_status_bar()
+
+    @staticmethod
+    def save_pending_approval_schedule(ref):
+        try:
+            ref.save_pending_approval_schedule(
+                ref.check_pending_approval_time_var.get(),
+                ref.timezone_name_var.get(),
+            )
+        except (OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not save pending approvals reminder",
+                str(error),
+                parent=ref.settings_window,
+            )

@@ -104,6 +104,7 @@ class GitStateMethods:
         if check_approvals:
             self._check_project_approvals()
         self._update_file_buttons()
+        self._check_scheduled_pending_approvals()
 
     def _toggle_checklist_percentage_display(self):
         enabled = bool(self.show_checklist_percentages_var.get())
@@ -118,6 +119,11 @@ class GitStateMethods:
             )
             return
         self.refresh_git_state(show_errors=False, check_approvals=False)
+
+    def _check_scheduled_pending_approvals(self):
+        if not self.selected_who or not self.pending_approval_is_due():
+            return
+        self._show_pending_approvals()
 
     def _check_stale_checkout(self):
         if getattr(self, "_stale_checkout_dialog_open", False):

@@ -1,11 +1,15 @@
+from datetime import date, datetime, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import Menu, ttk
 import tkinter.font as tkFont
 import json
 from platformdirs import PlatformDirs
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class References:
+    DEFAULT_PENDING_APPROVAL_TIME = "08:00"
+
     # basically a global manager
     def __init__(self):
         pass
@@ -35,6 +39,34 @@ class References:
             show_checklist_percentages
             if isinstance(show_checklist_percentages, bool)
             else False
+        )
+        pending_approval_time = data.get(
+            "check_pending_approval_time",
+            self.DEFAULT_PENDING_APPROVAL_TIME,
+        )
+        if not isinstance(pending_approval_time, str):
+            raise ValueError("Pending approval time must be text in HH:MM format")
+        self.check_pending_approval_time = self._parse_pending_approval_time(
+            pending_approval_time
+        )
+        self.check_pending_approval_time_var.set(pending_approval_time)
+        timezone_name = data.get("timezone_name", "")
+        if not isinstance(timezone_name, str):
+            raise ValueError("Pending approval timezone must be a timezone name")
+        self.timezone_name = timezone_name.strip()
+        if self.timezone_name:
+            try:
+                ZoneInfo(self.timezone_name)
+            except (ZoneInfoNotFoundError, ValueError) as error:
+                raise ValueError(
+                    f"Unknown pending approval timezone: {self.timezone_name}"
+                ) from error
+        self.timezone_name_var.set(self.timezone_name)
+        last_check = data.get("last_pending_approval_check")
+        if last_check is not None and not isinstance(last_check, str):
+            raise ValueError("Last pending approval check must be a date")
+        self.last_pending_approval_check = (
+            date.fromisoformat(last_check) if last_check else None
         )
         self._set_selected_who(data)
         font_size_ticks = data.get("fontsize", 0)
@@ -101,6 +133,61 @@ class References:
     def save_checklist_percentage_preference(self, enabled):
         data = self._read_preferences()
         data["show_checklist_percentages"] = bool(enabled)
+        self._write_preferences(data)
+
+    @staticmethod
+    def _parse_pending_approval_time(value):
+        if not value:
+            return None
+        try:
+            return datetime.strptime(value, "%H:%M").time()
+        except ValueError as error:
+            raise ValueError(
+                "Pending approval time must use 24-hour HH:MM format"
+            ) from error
+
+    def save_pending_approval_schedule(self, time_text, timezone_name):
+        if not isinstance(time_text, str) or not isinstance(timezone_name, str):
+            raise ValueError("Pending approval schedule values must be text")
+        normalized_time = time_text.strip()
+        normalized_timezone = timezone_name.strip()
+        pending_time = self._parse_pending_approval_time(normalized_time)
+        if normalized_timezone:
+            try:
+                ZoneInfo(normalized_timezone)
+            except (ZoneInfoNotFoundError, ValueError) as error:
+                raise ValueError(
+                    f"Unknown pending approval timezone: {normalized_timezone}"
+                ) from error
+        data = self._read_preferences()
+        data["check_pending_approval_time"] = normalized_time
+        data["timezone_name"] = normalized_timezone
+        self._write_preferences(data)
+        self.check_pending_approval_time = pending_time
+        self.check_pending_approval_time_var.set(normalized_time)
+        self.timezone_name = normalized_timezone
+        self.timezone_name_var.set(normalized_timezone)
+
+    def pending_approval_now(self):
+        if self.timezone_name:
+            return datetime.now(ZoneInfo(self.timezone_name))
+        return datetime.now().astimezone()
+
+    def pending_approval_is_due(self, now=None):
+        check_time = self.check_pending_approval_time
+        if check_time is None:
+            return False
+        now = now or self.pending_approval_now()
+        return (
+            now.time().replace(tzinfo=None) >= check_time
+            and self.last_pending_approval_check != now.date()
+        )
+
+    def mark_pending_approval_opened(self, now=None):
+        now = now or self.pending_approval_now()
+        self.last_pending_approval_check = now.date()
+        data = self._read_preferences()
+        data["last_pending_approval_check"] = now.date().isoformat()
         self._write_preferences(data)
 
     def get_project_structure_draft(self, project_id):

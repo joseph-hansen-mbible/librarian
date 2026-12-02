@@ -10,7 +10,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from db.project_structure import ProjectStructure
 from gui.fossa import FossaApp
+from gui.methods.CreatorsProjectDetails import CreatorsProjectDetails
 from gui.methods.CreatorsProjects import CreatorsProjects
 from gui.methods.CreatorsSettings import CreatorsSettings
 from gui.methods.Filters import Filters
@@ -528,6 +530,29 @@ class GitTestHarnessGuiTests(unittest.TestCase):
         }
         self.assertEqual(percentage_rows_by_path[complete_wip]["values"][5], "100%")
 
+    def test_checklist_tooltip_lists_only_unchecked_items(self):
+        self.assertEqual(
+            Filters.checklist_tooltip_text(
+                {
+                    "checklist": {
+                        "Model is named": True,
+                        "Transforms are applied": False,
+                        "Geometry is manifold": None,
+                    },
+                }
+            ),
+            (
+                "Outstanding checklist items:\n"
+                "- Transforms are applied\n"
+                "- Geometry is manifold"
+            ),
+        )
+        self.assertIsNone(
+            Filters.checklist_tooltip_text(
+                {"checklist": {"Model is named": True}}
+            )
+        )
+
     def test_stale_checkout_reminder_uses_checkout_open_time(self):
         now = datetime.fromisoformat("2026-12-02T18:00:00+00:00")
         filepath = "/share/asset.blend"
@@ -603,6 +628,21 @@ class GitTestHarnessGuiTests(unittest.TestCase):
 
         self.assertEqual(ref.locks_treeview.get_children(""), ("prop",))
         self.assertEqual(ref.all_files_detached_item_ids, {"model"})
+
+    def test_scheduled_pending_approvals_open_when_due(self):
+        due = [False]
+        ref = SimpleNamespace(
+            selected_who="artist-1",
+            pending_approval_is_due=lambda: due[0],
+            _show_pending_approvals=lambda: None,
+        )
+        with patch.object(ref, "_show_pending_approvals") as show:
+            GitStateMethods._check_scheduled_pending_approvals(ref)
+            show.assert_not_called()
+
+            due[0] = True
+            GitStateMethods._check_scheduled_pending_approvals(ref)
+            show.assert_called_once_with()
 
     def test_latest_version_filter_composes_with_search_and_type_filters(self):
         class Value:
@@ -894,6 +934,92 @@ class GitTestHarnessGuiTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown project status"):
             Populators.project_from_git_record("project-1", record)
 
+    def test_project_shared_file_paths_validate_allowed_extensions_and_network_root(self):
+        structure = ProjectStructure.Normalize(
+            {
+                "scenes": [],
+                "characters": [],
+                "props": [],
+                "status": "Not Started",
+                "script_path": "/share/script.pdf",
+                "storyboard_path": "/share/board.fadein",
+            }
+        )
+        self.assertEqual(structure["script_path"], "/share/script.pdf")
+        self.assertEqual(structure["storyboard_path"], "/share/board.fadein")
+        with self.assertRaisesRegex(ValueError, "one of"):
+            ProjectStructure.Normalize(
+                {
+                    "scenes": [],
+                    "characters": [],
+                    "props": [],
+                    "status": "Not Started",
+                    "script_path": "/share/script.txt",
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            network_root = Path(temporary_directory) / "share"
+            network_root.mkdir()
+            allowed_paths = []
+            for extension in (".pdf", ".ai", ".fadein"):
+                path = network_root / f"project-file{extension}"
+                path.write_bytes(b"project file")
+                allowed_paths.append(path)
+                self.assertEqual(
+                    ProjectStructureEditor.validate_shared_file_path(
+                        str(path),
+                        str(network_root),
+                        "Project file",
+                    ),
+                    path.resolve(),
+                )
+
+            outside_path = Path(temporary_directory) / "outside.pdf"
+            outside_path.write_bytes(b"outside")
+            with self.assertRaisesRegex(ValueError, "under the configured"):
+                ProjectStructureEditor.validate_shared_file_path(
+                    str(outside_path),
+                    str(network_root),
+                    "Script",
+                )
+
+            with self.assertRaisesRegex(ValueError, "one of"):
+                ProjectStructureEditor.validate_shared_file_path(
+                    str(network_root / "unsupported.txt"),
+                    str(network_root),
+                    "Storyboard",
+                )
+
+    def test_project_view_opens_shared_script_with_default_application(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            network_root = Path(temporary_directory)
+            script_path = network_root / "script.pdf"
+            script_path.write_bytes(b"script")
+            project = Project(
+                "Project",
+                Status.ACTIVE,
+                str(network_root),
+                script_path=str(script_path),
+            )
+            ref = SimpleNamespace(
+                selected_project=project,
+                network_base_path_variable=SimpleNamespace(
+                    get=lambda: str(network_root)
+                ),
+                projects_tab=object(),
+            )
+
+            with patch(
+                "gui.methods.CreatorsProjectDetails.sys.platform",
+                "darwin",
+            ), patch(
+                "gui.methods.CreatorsProjectDetails.subprocess.Popen"
+            ) as popen:
+                CreatorsProjectDetails.open_project_file(ref, "script_path")
+
+        popen.assert_called_once_with(["open", str(script_path.resolve())])
+
     def test_ssot_blender_result_commits_metadata_only_after_success(self):
         promotion = {
             "promotion_id": "promotion-1",
@@ -1122,6 +1248,8 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             props=[],
             status=SimpleNamespace(value="Not Started"),
             project_code="AB",
+            script_path="",
+            storyboard_path="",
         )
         cached = {
             "base_structure": {
@@ -1313,10 +1441,13 @@ class GitTestHarnessGuiTests(unittest.TestCase):
             self.assertNotIn("Project approvals", tool_labels)
             self.assertIn("Open Records", tool_labels)
             self.assertIn("Diagnose Git Metadata Storage", tool_labels)
+            self.assertTrue(application.locks_treeview.bind("<Motion>"))
 
             popups.append(application._show_checkouts())
             popups.append(application._show_approval_log())
-            pending_popup = application._show_pending_approvals()
+            with patch.object(application, "mark_pending_approval_opened") as mark_opened:
+                pending_popup = application._show_pending_approvals()
+                mark_opened.assert_called_once_with()
             popups.append(pending_popup)
             self.assertEqual(
                 str(application._pending_approvals_scrollbar.cget("orient")),

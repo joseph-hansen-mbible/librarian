@@ -21,12 +21,16 @@ class Project:
         props=None,
         pending_change=None,
         project_code="",
+        script_path="",
+        storyboard_path="",
     ):
         self._name = name
         self._status = status if isinstance(status, Status) else Status.NOT_STARTED
         self._id = name.lower().replace(" ", "_")
         self._directory_path = directory_path
         self._project_code = project_code
+        self._script_path = script_path
+        self._storyboard_path = storyboard_path
         self._scenes = deepcopy(scenes) if scenes is not None else []
         self._characters = list(characters) if characters is not None else []
         self._props = list(props) if props is not None else []
@@ -68,6 +72,14 @@ class Project:
     @property
     def project_code(self):
         return self._project_code
+
+    @property
+    def script_path(self):
+        return self._script_path
+
+    @property
+    def storyboard_path(self):
+        return self._storyboard_path
 
     @property
     def scenes(self):

@@ -1,4 +1,3 @@
-import datetime
 import os
 import subprocess
 import tkinter as tk
@@ -54,6 +53,8 @@ def FossaUpdateProjects(ref, schedule):
                     props=record.get("props", []),
                     pending_change=record.get("pending_change"),
                     project_code=record.get("project_code", ""),
+                    script_path=record.get("script_path", ""),
+                    storyboard_path=record.get("storyboard_path", ""),
                 )
                 for record in project_records
             ]
@@ -63,6 +64,20 @@ def FossaUpdateProjects(ref, schedule):
         finally:
             if worker is not None:
                 worker.Destroy()
+
+    pending_approval_is_due = getattr(
+        ref,
+        "pending_approval_is_due",
+        None,
+    )
+    show_pending_approvals = getattr(ref, "_show_pending_approvals", None)
+    if (
+        callable(pending_approval_is_due)
+        and callable(show_pending_approvals)
+        and getattr(ref, "selected_who", None)
+        and pending_approval_is_due()
+    ):
+        show_pending_approvals()
 
     if projects is not None:
         Populators.populate_project_listbox(ref, projects)

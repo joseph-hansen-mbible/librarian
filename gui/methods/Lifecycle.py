@@ -66,6 +66,8 @@ def FossaMain(ref, on_ready=None):
     ref.network_base_path_variable = tk.StringVar(
         value="/Volumes/KidsExperience"
     )
+    ref.check_pending_approval_time_var = tk.StringVar(value="08:00")
+    ref.timezone_name_var = tk.StringVar(value="")
     
     ref.settings_window = CreatorsSettings.create_settings_window(ref)
     ref.main_toolbar_frame = Creators.create_main_toolbar(ref.main_window)
