@@ -1,6 +1,9 @@
 """Git metadata refresh and approval workflows."""
 
-from tkinter import messagebox
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tkinter as tk
+from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from db.git_metadata_prototype import GitMetadataError
@@ -9,6 +12,35 @@ from gui.methods.Populators import Populators
 
 
 class GitStateMethods:
+    CHECKOUT_REMINDER_AGE = timedelta(hours=12)
+
+    @staticmethod
+    def stale_checkout_items(state, artist, now=None):
+        if not artist:
+            return []
+        now = now or datetime.now(timezone.utc)
+        artists = state.get("artists", {})
+        artist_state = artists.get(artist) if isinstance(artists, dict) else None
+        if not isinstance(artist_state, dict):
+            return []
+        filepath = artist_state.get("current_file")
+        timestamps = artist_state.get("recent_file_opened_at", {})
+        opened_at = timestamps.get(filepath) if isinstance(timestamps, dict) else None
+        if not isinstance(filepath, str) or not filepath or not isinstance(opened_at, str):
+            return []
+        try:
+            opened_at = datetime.fromisoformat(opened_at)
+        except ValueError:
+            return []
+        if opened_at.tzinfo is None:
+            opened_at = opened_at.replace(tzinfo=timezone.utc)
+        if (
+            now - opened_at.astimezone(timezone.utc)
+            <= GitStateMethods.CHECKOUT_REMINDER_AGE
+        ):
+            return []
+        return [(artist, filepath, opened_at.isoformat())]
+
     def refresh_git_state(self, show_errors=True, check_approvals=True):
         if self.repository is None:
             return
@@ -55,18 +87,106 @@ class GitStateMethods:
             return
         self._state = state
         Populators.populate_project_listbox(self, project_models)
-        current, all_files, recent = Populators.git_file_rows(state)
+        current, all_files, recent = Populators.git_file_rows(
+            state,
+            self.show_checklist_percentages_var.get(),
+        )
         Populators.populate_current_files_table(self, current)
         Populators.populate_locks_treeview(self, all_files)
         Populators.populate_recent_files_treeview(self, recent)
+        self._all_file_selected()
         self.git_status_var.set("Git metadata connected")
         self.git_status_message_var.set(
             f"Connected to {self.git_url_var.get().strip()}."
         )
         self._update_status_bar()
+        self._check_stale_checkout()
         if check_approvals:
             self._check_project_approvals()
         self._update_file_buttons()
+
+    def _toggle_checklist_percentage_display(self):
+        enabled = bool(self.show_checklist_percentages_var.get())
+        try:
+            self.save_checklist_percentage_preference(enabled)
+        except (OSError, ValueError) as error:
+            self.show_checklist_percentages_var.set(not enabled)
+            messagebox.showerror(
+                "Could not save Appearance preference",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        self.refresh_git_state(show_errors=False, check_approvals=False)
+
+    def _check_stale_checkout(self):
+        if getattr(self, "_stale_checkout_dialog_open", False):
+            return
+        items = self.stale_checkout_items(self._state, self.selected_who)
+        if not items:
+            return
+        shown = getattr(self, "_shown_stale_checkout_prompts", None)
+        if shown is None:
+            shown = self._shown_stale_checkout_prompts = set()
+        artist, filepath, opened_at = items[0]
+        key = (artist, filepath, opened_at)
+        if key in shown:
+            return
+        shown.add(key)
+
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Checkout reminder")
+        popup.transient(self.main_window)
+        popup.resizable(False, False)
+        self._stale_checkout_dialog_open = True
+        body = ttk.Frame(popup, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                f"{Path(filepath).name} has been checked out for more "
+                "than 12 hours. Are you still working on this file?"
+            ),
+            wraplength=380,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 14))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+
+        def keep_open():
+            self._stale_checkout_dialog_open = False
+            popup.destroy()
+
+        def check_in():
+            try:
+                self.repository.transact_checkin(
+                    uuid4().hex,
+                    artist,
+                    filepath,
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                shown.discard(key)
+                messagebox.showerror(
+                    "Could not check in file",
+                    str(error),
+                    parent=popup,
+                )
+                keep_open()
+                return
+            keep_open()
+            self.refresh_git_state(show_errors=False)
+
+        ttk.Button(
+            buttons,
+            text="Yes, still working",
+            command=keep_open,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 5))
+        ttk.Button(
+            buttons,
+            text="No, check in",
+            command=check_in,
+        ).pack(side="left", expand=True, fill="x", padx=(5, 0))
+        popup.protocol("WM_DELETE_WINDOW", keep_open)
 
     def _check_project_approvals(self):
         if self.repository is None or self.selected_who is None:

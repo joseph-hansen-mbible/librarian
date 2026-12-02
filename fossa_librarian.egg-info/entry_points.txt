@@ -1,0 +1,3 @@
+[console_scripts]
+fossa = gui.fossa:main
+fossa-test-harness = gui.fossa:test_harness_main

@@ -83,10 +83,7 @@ def build_git_interface(ref):
     )
     Creators.create_locks_treeview(ref)
     Creators.create_locks_details_buttons(ref)
-    ref.locks_treeview.bind(
-        "<<TreeviewSelect>>",
-        lambda _event: ref._update_file_buttons(),
-    )
+    ref.locks_treeview.bind("<<TreeviewSelect>>", ref._all_file_selected)
     ref.open_file_button.configure(
         command=ref._open_selected_all_file,
         state="disabled",

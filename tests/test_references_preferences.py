@@ -26,6 +26,7 @@ class ReferencesPreferenceTests(unittest.TestCase):
             "/Volumes/KidsExperience"
         )
         references.blender_file_path_variable = _Value()
+        references.show_checklist_percentages_var = _Value(False)
         references.who = SimpleNamespace(options=["Joseph Hansen"])
         return references
 

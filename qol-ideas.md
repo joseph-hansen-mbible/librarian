@@ -25,5 +25,5 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 - [x] **P1** Add a dropdown filter for Type under the search bar. These show up as eg "prop" for "work on a prop"- dropdown is visually more concise, but this doesn't change the actual type data. The Type column also visually needs to show more concise labels
 - [ ] **P2** Alternating row colors- subtle. Needs to respect the SSOT rows and 100% not-requested rows.
 - [ ] **P3** Files with notes need some kind of visual indication.  
-- [ ] **P1** Checkbox with filtering stuff: "Show only latest version of each file"
+- [x] **P1** Checkbox with filtering stuff: "Show only latest version of each file"
 

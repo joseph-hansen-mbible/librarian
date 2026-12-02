@@ -1,6 +1,7 @@
 """File checkout and SSOT approval actions for the Git-backed GUI."""
 
 from pathlib import Path
+import re
 import sqlite3
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -12,6 +13,154 @@ from gui.objects.BlenderFile import infer_file_metadata
 
 
 class GitFileMethods:
+    INCREMENTAL_FILENAME = re.compile(
+        r"^(?P<prefix>.+_)(?P<version>\d+)(?P<suffix>\.blend)$",
+        re.IGNORECASE,
+    )
+    INCREMENTAL_METADATA_FIELDS = (
+        "project_name",
+        "project_code",
+        "action",
+        "scene",
+        "shot",
+        "character",
+        "prop",
+        "setting",
+        "status",
+        "checklist",
+        "notes",
+    )
+
+    @staticmethod
+    def discover_missing_incrementals(state, network_root):
+        if not isinstance(network_root, str) or not network_root.strip():
+            raise ValueError("Configure the network drive before scanning")
+        root = Path(network_root).expanduser().resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Network drive is unavailable: {root}")
+
+        known_metadata = {}
+        files = state.get("files", {})
+        if isinstance(files, dict):
+            known_metadata.update(
+                (path, metadata if isinstance(metadata, dict) else {})
+                for path, metadata in files.items()
+                if isinstance(path, str) and path
+            )
+        artists = state.get("artists", {})
+        if isinstance(artists, dict):
+            for artist_state in artists.values():
+                if not isinstance(artist_state, dict):
+                    continue
+                current = artist_state.get("current_file")
+                if isinstance(current, str) and current:
+                    known_metadata.setdefault(current, {})
+                recent = artist_state.get("recent_files", [])
+                if isinstance(recent, list):
+                    for path in recent:
+                        if isinstance(path, str) and path:
+                            known_metadata.setdefault(path, {})
+
+        groups = {}
+        normalized_known_paths = set()
+        for filepath, metadata in known_metadata.items():
+            path = Path(filepath).expanduser()
+            match = GitFileMethods.INCREMENTAL_FILENAME.match(path.name)
+            if match is None:
+                continue
+            parent = path.parent
+            resolved_parent = parent.resolve()
+            if not resolved_parent.is_relative_to(root):
+                continue
+            normalized_known_paths.add(str(path.resolve()))
+            group_key = (
+                str(resolved_parent),
+                match.group("prefix"),
+                match.group("suffix").casefold(),
+            )
+            groups.setdefault(
+                group_key,
+                {
+                    "parent": parent,
+                    "prefix": match.group("prefix"),
+                    "suffix": match.group("suffix"),
+                    "known": [],
+                },
+            )["known"].append(
+                (
+                    int(match.group("version")),
+                    path,
+                    metadata,
+                )
+            )
+
+        missing = []
+        for group in groups.values():
+            parent = group["parent"]
+            if not parent.is_dir():
+                continue
+            known = sorted(group["known"], key=lambda item: item[0])
+            _seed_version, _seed_path, seed_metadata = known[-1]
+            if str(seed_metadata.get("status", "wip")).casefold() == "ssot":
+                continue
+            actual_versions = []
+            for path in parent.iterdir():
+                match = GitFileMethods.INCREMENTAL_FILENAME.match(path.name)
+                if (
+                    match is None
+                    or match.group("prefix") != group["prefix"]
+                    or match.group("suffix").casefold()
+                    != group["suffix"].casefold()
+                    or not path.is_file()
+                ):
+                    continue
+                actual_versions.append(
+                    (int(match.group("version")), path)
+                )
+            actual_versions.sort(key=lambda item: (item[0], item[1].name.casefold()))
+
+            previous_path = None
+            previous_version = None
+            for version, path in actual_versions:
+                path_string = str(path)
+                if str(path.resolve()) not in normalized_known_paths:
+                    metadata = infer_file_metadata(path_string)
+                    for field in GitFileMethods.INCREMENTAL_METADATA_FIELDS:
+                        if field in seed_metadata:
+                            metadata[field] = seed_metadata[field]
+                    if previous_path is not None and previous_version < version:
+                        metadata["increment"] = {
+                            "from": previous_path,
+                            "to": path_string,
+                        }
+                    missing.append(
+                        {
+                            "filepath": path_string,
+                            "metadata": metadata,
+                        }
+                    )
+                previous_path = path_string
+                previous_version = version
+
+        return sorted(
+            missing,
+            key=lambda entry: entry["filepath"].casefold(),
+        )
+
+    def _all_file_selected(self, _event=None):
+        selection = self.locks_treeview.selection()
+        metadata = (
+            self.all_files_metadata.get(selection[0], {})
+            if selection
+            else {}
+        )
+        notes = metadata.get("notes", "") if isinstance(metadata, dict) else ""
+        self.all_files_notes_text.configure(state="normal")
+        self.all_files_notes_text.delete("1.0", tk.END)
+        self.all_files_notes_text.insert("1.0", str(notes))
+        self.all_files_notes_text.configure(state="disabled")
+        self._update_file_buttons()
+
     def _update_file_buttons(self):
         selection = self.locks_treeview.selection()
         selected = bool(selection)
@@ -212,6 +361,67 @@ class GitFileMethods:
                 self.recent_file_paths.get(selection[0], ""),
                 self.recent_file_metadata.get(selection[0], {}),
             )
+
+    def _fix_missing_incrementals(self):
+        if self.repository is None:
+            messagebox.showerror(
+                "Git is not connected",
+                "Connect to the Git metadata repository before scanning.",
+                parent=self.main_window,
+            )
+            return
+        network_root = self.network_base_path_variable.get().strip()
+        try:
+            state = self.repository.read()
+            missing = self.discover_missing_incrementals(state, network_root)
+        except (GitMetadataError, OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                "Could not scan for missing incrementals",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        if not missing:
+            messagebox.showinfo(
+                "No missing incrementals",
+                "Every discovered version is already present in Fossa.",
+                parent=self.main_window,
+            )
+            return
+        if not messagebox.askyesno(
+            "Fix Missing Incrementals",
+            (
+                f"Found {len(missing)} Blender version(s) on the network drive "
+                "that are missing from Fossa. Add their file metadata? This "
+                "does not change anyone's current checkout."
+            ),
+            parent=self.main_window,
+        ):
+            return
+        try:
+            registered = self.repository.transact_register_missing_incrementals(
+                uuid4().hex,
+                missing,
+            )
+        except (
+            GitMetadataError,
+            OSError,
+            RuntimeError,
+            sqlite3.Error,
+            ValueError,
+        ) as error:
+            messagebox.showerror(
+                "Could not register missing incrementals",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        self.refresh_git_state(show_errors=False)
+        messagebox.showinfo(
+            "Incremental scan complete",
+            f"Added {registered} missing Blender version(s) to Fossa.",
+            parent=self.main_window,
+        )
 
     def _recent_file_selected(self, _event=None):
         self.open_recent_file_button.configure(

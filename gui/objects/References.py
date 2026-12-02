@@ -27,6 +27,15 @@ class References:
                 data["network_base_path"] = network_base_path
                 self._write_preferences(data)
         self.network_base_path_variable.set(network_base_path)
+        show_checklist_percentages = data.get(
+            "show_checklist_percentages",
+            False,
+        )
+        self.show_checklist_percentages_var.set(
+            show_checklist_percentages
+            if isinstance(show_checklist_percentages, bool)
+            else False
+        )
         self._set_selected_who(data)
         font_size_ticks = data.get("fontsize", 0)
         self._loading_persistence = True
@@ -87,6 +96,11 @@ class References:
     def save_selected_who(self, selected_who):
         data = self._read_preferences()
         data["who_am_i"] = selected_who
+        self._write_preferences(data)
+
+    def save_checklist_percentage_preference(self, enabled):
+        data = self._read_preferences()
+        data["show_checklist_percentages"] = bool(enabled)
         self._write_preferences(data)
 
     def get_project_structure_draft(self, project_id):

@@ -609,6 +609,65 @@ class GitMetadataRepository:
 
         return self.transact(operation_id, register)
 
+    def transact_register_missing_incrementals(self, operation_id, entries):
+        if not isinstance(entries, list):
+            raise ValueError("Incremental registrations must be a list")
+        normalized_entries = []
+        seen_paths = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("Each incremental registration must be an object")
+            filepath = str(entry.get("filepath", "")).strip()
+            metadata = entry.get("metadata")
+            if not filepath or not isinstance(metadata, dict):
+                raise ValueError("Incremental registration requires path and metadata")
+            if filepath in seen_paths:
+                raise ValueError(f"Duplicate incremental registration for {filepath!r}")
+            seen_paths.add(filepath)
+            normalized_metadata = deepcopy(metadata)
+            if "checklist" in normalized_metadata and (
+                not isinstance(normalized_metadata["checklist"], dict)
+                or any(
+                    not isinstance(name, str) or not isinstance(checked, bool)
+                    for name, checked in normalized_metadata["checklist"].items()
+                )
+            ):
+                raise ValueError("Incremental checklist must map names to booleans")
+            normalized_entries.append((filepath, normalized_metadata))
+
+        def register(state):
+            files = state.setdefault("files", {})
+            artists = state.setdefault("artists", {})
+            if not isinstance(files, dict) or not isinstance(artists, dict):
+                raise GitMetadataError("Files and artists must be JSON objects")
+            added = 0
+            for filepath, metadata in normalized_entries:
+                if filepath in files:
+                    existing = files[filepath]
+                    if not isinstance(existing, dict):
+                        raise GitMetadataError(
+                            f"Metadata for {filepath!r} must be a JSON object"
+                        )
+                    continue
+                owner = next(
+                    (
+                        artist
+                        for artist, artist_state in artists.items()
+                        if isinstance(artist_state, dict)
+                        and artist_state.get("current_file") == filepath
+                    ),
+                    None,
+                )
+                if owner is not None:
+                    raise GitMetadataConflict(
+                        f"{filepath!r} is checked out by {owner!r}"
+                    )
+                files[filepath] = deepcopy(metadata)
+                added += 1
+            return added
+
+        return self.transact(operation_id, register)
+
     @staticmethod
     def _file_metadata_updates(checklist, notes, increment):
         updates = {}

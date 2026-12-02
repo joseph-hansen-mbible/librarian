@@ -252,7 +252,93 @@ class GitMetadataPrototypeTests(unittest.TestCase):
         })
         self.assertTrue(state["files"][target]["checklist"]["approved"])
         self.assertEqual(state["files"][target]["notes"], "saved by Blender")
+
+        third_version = r"\\share\project\asset_03.blend"
+        repository.transact_increment(
+            "increment-operation-second",
+            "artist-1",
+            target,
+            third_version,
+            checklist={"approved": True},
+            notes="saved again by Blender",
+        )
+        state = observer.read()
+        self.assertEqual(
+            state["artists"]["artist-1"]["current_file"],
+            third_version,
+        )
+        self.assertEqual(
+            state["files"][third_version]["increment"],
+            {"from": target, "to": third_version},
+        )
+        repository.transact_checkin(
+            "increment-checkin-third-version",
+            "artist-1",
+            third_version,
+        )
+        self.assertEqual(observer.read()["artists"]["artist-1"]["current_file"], "")
         self.assertEqual(self.asset.read_bytes(), b"untouched blender asset")
+
+    def test_register_missing_incrementals_preserves_checkout_and_allows_any_version(self):
+        repository, _second, observer = self.repositories
+        source = r"\\share\project\asset_wip_01.blend"
+        second = r"\\share\project\asset_wip_02.blend"
+        third = r"\\share\project\asset_wip_03.blend"
+        repository.transact_checkout(
+            "missing-incremental-source-checkout",
+            "artist-1",
+            source,
+            initial_metadata={
+                "action": "Work on a prop",
+                "checklist": {"Ready": False},
+                "notes": "Keep the review notes",
+            },
+        )
+        added = repository.transact_register_missing_incrementals(
+            "register-missing-incrementals",
+            [
+                {
+                    "filepath": second,
+                    "metadata": {
+                        "action": "Work on a prop",
+                        "status": "wip",
+                        "increment": {"from": source, "to": second},
+                    },
+                },
+                {
+                    "filepath": third,
+                    "metadata": {
+                        "action": "Work on a prop",
+                        "status": "wip",
+                        "increment": {"from": second, "to": third},
+                    },
+                },
+            ],
+        )
+
+        state = observer.read()
+        self.assertEqual(added, 2)
+        self.assertEqual(state["artists"]["artist-1"]["current_file"], source)
+        self.assertEqual(state["files"][second]["increment"]["from"], source)
+        self.assertEqual(state["files"][third]["increment"]["from"], second)
+        repository.transact_checkin(
+            "missing-incremental-source-checkin",
+            "artist-1",
+            source,
+        )
+        repository.transact_checkout(
+            "missing-incremental-second-checkout",
+            "artist-2",
+            second,
+        )
+        repository.transact_checkout(
+            "missing-incremental-third-checkout",
+            "artist-3",
+            third,
+        )
+        state = observer.read()
+        self.assertEqual(state["artists"]["artist-2"]["current_file"], second)
+        self.assertEqual(state["artists"]["artist-3"]["current_file"], third)
 
     def test_ssot_copy_requires_two_distinct_approvals_and_keeps_wip(self):
         repository, _second, observer = self.repositories

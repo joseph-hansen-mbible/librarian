@@ -46,6 +46,7 @@ class FossaApp(
         tk.Tk.__init__(self)
         References.__init__(self)
         self.main_window = self
+        self.show_checklist_percentages_var = tk.BooleanVar(self, value=False)
         self.repository = repository
         self.git_repository = repository
         self.test_harness = test_harness

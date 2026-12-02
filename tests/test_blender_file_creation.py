@@ -281,6 +281,22 @@ class BlenderFileCreationTests(unittest.TestCase):
                             startup_scripts.STATE["increment_request"]
                         )
                         self.assertEqual(reserved_request["action"], "increment")
+                        self.assertTrue(
+                            startup_scripts.is_increment_target(
+                                str(reserved_source.resolve()),
+                                str(
+                                    (project_directory / "reserved_04.blend").resolve()
+                                ),
+                            )
+                        )
+                        self.assertFalse(
+                            startup_scripts.is_increment_target(
+                                str(reserved_source.resolve()),
+                                str(
+                                    (project_directory / "different_02.blend").resolve()
+                                ),
+                            )
+                        )
                         self.assertEqual(
                             reserved_request["payload"]["target_filepath"],
                             str(reserved_target.resolve()),
@@ -357,6 +373,72 @@ class BlenderFileCreationTests(unittest.TestCase):
                         self.assertEqual(
                             bridge.get(powersave_checkin_id)["payload"]["filepath"],
                             str(powersave_target.resolve()),
+                        )
+                        startup_scripts.STATE.update(
+                            {
+                                "shutting_down": False,
+                                "pending": {},
+                                "checkin_requests": {},
+                            }
+                        )
+
+                        def run_reserved_increment(source, target):
+                            source.write_bytes(b"Source Blender file")
+                            startup_scripts.STATE.update(
+                                {
+                                    "artist": "Test Artist",
+                                    "filepath": str(source.resolve()),
+                                    "checkout": "checked_out",
+                                    "pending": {},
+                                    "increment_request": "",
+                                    "checkin_requests": {},
+                                }
+                            )
+                            bpy.data.filepath = str(source.resolve())
+                            increment = startup_scripts.FOSSA_OT_increment()
+                            increment.target_filepath = str(target)
+                            increment.report = lambda *_args: None
+                            self.assertEqual(increment.execute(None), {"FINISHED"})
+                            request_id = startup_scripts.STATE["increment_request"]
+                            claimed = bridge.claim_next()
+                            while (
+                                claimed
+                                and claimed["request_id"] != request_id
+                            ):
+                                bridge.complete(claimed["request_id"], {})
+                                claimed = bridge.claim_next()
+                            self.assertIsNotNone(claimed)
+                            bridge.complete(request_id, {})
+                            startup_scripts._poll_bridge()
+                            self.assertEqual(
+                                startup_scripts.STATE["filepath"],
+                                str(target.resolve()),
+                            )
+                            self.assertEqual(
+                                startup_scripts.STATE["checkout"],
+                                "checked_out",
+                            )
+                            self.assertFalse(
+                                startup_scripts.STATE["increment_request"]
+                            )
+                            self.assertTrue(target.is_file())
+
+                        first_source = project_directory / "sequence_01.blend"
+                        second_source = project_directory / "sequence_02.blend"
+                        third_source = project_directory / "sequence_03.blend"
+                        run_reserved_increment(first_source, second_source)
+                        run_reserved_increment(second_source, third_source)
+                        startup_scripts._exit_pre(None)
+                        sequence_checkin_id = startup_scripts.STATE[
+                            "checkin_requests"
+                        ][str(third_source.resolve())]
+                        self.assertEqual(
+                            bridge.get(sequence_checkin_id)["action"],
+                            "checkin",
+                        )
+                        self.assertEqual(
+                            bridge.get(sequence_checkin_id)["payload"]["filepath"],
+                            str(third_source.resolve()),
                         )
                         startup_scripts.STATE.update(
                             {
@@ -694,6 +776,8 @@ class BlenderFileCreationTests(unittest.TestCase):
                 [
                     str(filepath),
                     str(ssot_target),
+                    str((project_directory / "sequence_02.blend").resolve()),
+                    str((project_directory / "sequence_03.blend").resolve()),
                 ],
             )
             failed_command = bridge.get_blender_command(existing_command_id)

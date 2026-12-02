@@ -1,7 +1,9 @@
 import json
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import tkinter as tk
 from tkinter import ttk
 import unittest
@@ -11,6 +13,9 @@ from unittest.mock import patch
 from gui.fossa import FossaApp
 from gui.methods.CreatorsProjects import CreatorsProjects
 from gui.methods.CreatorsSettings import CreatorsSettings
+from gui.methods.Filters import Filters
+from gui.methods.GitFiles import GitFileMethods
+from gui.methods.GitState import GitStateMethods
 from gui.methods.Populators import Populators
 from gui.methods.ProjectStructureEditor import ProjectStructureEditor
 from db.git_metadata_prototype import GitMetadataError
@@ -153,7 +158,7 @@ class GitTestHarnessGuiTests(unittest.TestCase):
                 "Noah",
                 "01 / NoahsHouse / NoahBeltHammer",
                 "01",
-                "Work on a prop",
+                "Prop",
                 "WIP",
                 "0/18",
                 "",
@@ -477,10 +482,263 @@ class GitTestHarnessGuiTests(unittest.TestCase):
 
         _current, all_files, recent_files = Populators.git_file_rows(state)
 
-        self.assertEqual(all_files[0]["values"][3], "Work on a character model")
+        self.assertEqual(all_files[0]["values"][3], "Char Model")
         self.assertEqual(all_files[0]["values"][5], "1/2")
+        _current, percentage_rows, _recent = Populators.git_file_rows(
+            state,
+            show_checklist_percentages=True,
+        )
+        self.assertEqual(percentage_rows[0]["values"][5], "50%")
         self.assertEqual(all_files[0]["values"][6], "1/2")
         self.assertTrue(recent_files[0]["values"][2])
+
+    def test_file_rows_color_complete_wip_and_ssot_and_show_percentage(self):
+        complete_wip = "/share/complete.blend"
+        ssot_file = "/share/approved.blend"
+        state = {
+            "artists": {},
+            "projects": {},
+            "files": {
+                complete_wip: {
+                    "action": "Work on a prop",
+                    "status": "wip",
+                    "checklist": {"Ready": True},
+                },
+                ssot_file: {
+                    "action": "Work on a prop",
+                    "status": "ssot",
+                    "checklist": {"Ready": True},
+                },
+            },
+        }
+
+        _current, rows, _recent = Populators.git_file_rows(state)
+        rows_by_path = {row["filepath"]: row for row in rows}
+
+        self.assertEqual(rows_by_path[complete_wip]["values"][5], "1/1")
+        self.assertEqual(rows_by_path[complete_wip]["tags"], ("checklist_complete",))
+        self.assertEqual(rows_by_path[ssot_file]["values"][5], "1/1")
+        self.assertEqual(rows_by_path[ssot_file]["tags"], ("ssot",))
+        _current, percentage_rows, _recent = Populators.git_file_rows(
+            state,
+            show_checklist_percentages=True,
+        )
+        percentage_rows_by_path = {
+            row["filepath"]: row for row in percentage_rows
+        }
+        self.assertEqual(percentage_rows_by_path[complete_wip]["values"][5], "100%")
+
+    def test_stale_checkout_reminder_uses_checkout_open_time(self):
+        now = datetime.fromisoformat("2026-12-02T18:00:00+00:00")
+        filepath = "/share/asset.blend"
+        state = {
+            "artists": {
+                "artist-1": {
+                    "current_file": filepath,
+                    "recent_file_opened_at": {
+                        filepath: "2026-12-02T05:59:59+00:00",
+                    },
+                },
+                "artist-2": {
+                    "current_file": "/share/other.blend",
+                    "recent_file_opened_at": {
+                        "/share/other.blend": "2026-12-02T00:00:00+00:00",
+                    },
+                },
+            },
+        }
+
+        self.assertEqual(
+            GitStateMethods.stale_checkout_items(state, "artist-1", now),
+            [("artist-1", filepath, "2026-12-02T05:59:59+00:00")],
+        )
+        self.assertEqual(
+            GitStateMethods.stale_checkout_items(state, "artist-2", now),
+            [("artist-2", "/share/other.blend", "2026-12-02T00:00:00+00:00")],
+        )
+        self.assertEqual(GitStateMethods.stale_checkout_items(state, "unknown", now), [])
+        state["artists"]["artist-1"]["recent_file_opened_at"][filepath] = (
+            "2026-12-02T06:00:00+00:00"
+        )
+        self.assertEqual(
+            GitStateMethods.stale_checkout_items(state, "artist-1", now),
+            [],
+        )
+
+    def test_all_files_type_filter_combines_with_search(self):
+        class TreeviewStub:
+            def __init__(self):
+                self.rows = {
+                    "prop": ("Noah", "", "", "Prop", "WIP", "0/18", ""),
+                    "model": ("Noah", "", "", "Char Model", "WIP", "0/18", ""),
+                }
+                self.attached = ["prop", "model"]
+
+            def get_children(self, _parent):
+                return tuple(self.attached)
+
+            def item(self, item, _option):
+                return self.rows[item]
+
+            def move(self, item, _parent, _index):
+                if item in self.attached:
+                    self.attached.remove(item)
+                self.attached.append(item)
+
+            def detach(self, item):
+                self.attached.remove(item)
+
+            def reattach(self, item, _parent, _index):
+                self.attached.append(item)
+
+        ref = SimpleNamespace(
+            locks_treeview=TreeviewStub(),
+            all_files_filter_var=SimpleNamespace(get=lambda: "noah"),
+            all_files_type_filter_var=SimpleNamespace(get=lambda: "Prop"),
+            all_files_detached_item_ids=set(),
+            all_files_item_ids=["prop", "model"],
+        )
+
+        Filters.filter_all_files_treeview(ref)
+
+        self.assertEqual(ref.locks_treeview.get_children(""), ("prop",))
+        self.assertEqual(ref.all_files_detached_item_ids, {"model"})
+
+    def test_latest_version_filter_composes_with_search_and_type_filters(self):
+        class Value:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        class TreeviewStub:
+            def __init__(self, rows):
+                self.rows = rows
+                self.attached = list(rows)
+
+            def get_children(self, _parent):
+                return tuple(self.attached)
+
+            def item(self, item, _option):
+                return self.rows[item]
+
+            def move(self, item, _parent, _index):
+                if item in self.attached:
+                    self.attached.remove(item)
+                self.attached.append(item)
+
+            def detach(self, item):
+                self.attached.remove(item)
+
+            def reattach(self, item, _parent, _index):
+                self.attached.append(item)
+
+        paths = {
+            "asset_2": "/Noah/asset_2.blend",
+            "asset_10": "/Noah/asset_10.blend",
+            "asset_plain": "/Noah/asset.blend",
+            "scene_1": "/Noah/scene_1.blend",
+            "scene_3": "/Noah/scene_3.blend",
+            "notes": "/Noah/notes.blend",
+        }
+        rows = {
+            item: (
+                "Noah",
+                "",
+                "",
+                "Prop" if item.startswith("asset") or item == "notes" else "Char Model",
+                "WIP",
+                "0/18",
+                "",
+            )
+            for item in paths
+        }
+        query = Value("")
+        selected_type = Value("All types")
+        latest_only = Value(True)
+        ref = SimpleNamespace(
+            locks_treeview=TreeviewStub(rows),
+            all_files_filter_var=query,
+            all_files_type_filter_var=selected_type,
+            all_files_latest_only_var=latest_only,
+            all_files_detached_item_ids=set(),
+            all_files_item_ids=list(paths),
+            all_files_paths=paths,
+        )
+
+        Filters.filter_all_files_treeview(ref)
+
+        self.assertEqual(
+            set(ref.locks_treeview.get_children("")),
+            {"asset_10", "asset_plain", "scene_3", "notes"},
+        )
+        self.assertEqual(
+            ref.all_files_detached_item_ids,
+            {"asset_2", "scene_1"},
+        )
+
+        query.set("noah")
+        selected_type.set("Prop")
+        Filters.filter_all_files_treeview(ref)
+        self.assertEqual(
+            set(ref.locks_treeview.get_children("")),
+            {"asset_10", "asset_plain", "notes"},
+        )
+
+        latest_only.set(False)
+        query.set("")
+        selected_type.set("All types")
+        Filters.filter_all_files_treeview(ref)
+        self.assertEqual(set(ref.locks_treeview.get_children("")), set(paths))
+
+    def test_missing_incremental_scan_finds_unregistered_versions_without_moving_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            asset_directory = root / "Noah" / "Scene 01"
+            asset_directory.mkdir(parents=True)
+            source = asset_directory / "NOAH_CharModel_Dog_wip_01.blend"
+            second = asset_directory / "NOAH_CharModel_Dog_wip_02.blend"
+            third = asset_directory / "NOAH_CharModel_Dog_wip_03.blend"
+            for path in (source, second, third):
+                path.write_bytes(b"Blender file")
+            state = {
+                "files": {
+                    str(source): {
+                        "project_name": "Noah",
+                        "action": "Work on a character model",
+                        "status": "wip",
+                        "checklist": {"Ready": False},
+                        "notes": "Review this model",
+                    },
+                },
+                "artists": {
+                    "artist-1": {
+                        "current_file": str(source),
+                        "recent_files": [str(source)],
+                    },
+                },
+            }
+
+            missing = GitFileMethods.discover_missing_incrementals(state, str(root))
+
+            self.assertEqual(
+                [entry["filepath"] for entry in missing],
+                [str(second), str(third)],
+            )
+            self.assertEqual(
+                missing[0]["metadata"]["increment"],
+                {"from": str(source), "to": str(second)},
+            )
+            self.assertEqual(
+                missing[1]["metadata"]["increment"],
+                {"from": str(second), "to": str(third)},
+            )
+            self.assertEqual(missing[1]["metadata"]["notes"], "Review this model")
+            self.assertEqual(state["artists"]["artist-1"]["current_file"], str(source))
 
     def test_pending_approvals_lists_actionable_project_and_ssot_requests(self):
         state = {

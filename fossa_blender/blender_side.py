@@ -10,6 +10,7 @@ from bpy.app.handlers import persistent
 
 CHECKOUT_RESPONSE_TIMEOUT_SECONDS = 15.0
 BRIDGE_PENDING_POLL_INTERVAL_SECONDS = 0.25
+POWERSAVE_CHECKOUT_STATE_KEY = "fossa_checkout_state"
 
 try:
     from .local_bridge import LocalMetadataBridge, fossa_app_data_path
@@ -56,6 +57,10 @@ def _read_artist():
         return ""
     artist = settings.get("artist_name")
     return artist.strip() if isinstance(artist, str) else ""
+
+
+def _powersave_checkout_state():
+    return STATE["checkout"]
 
 
 def _current_filepath():
@@ -644,6 +649,7 @@ def _handle_response(request_id, request, response):
                     )
             finally:
                 STATE["increment_save_pending"] = ""
+                STATE["increment_request"] = ""
     try:
         STATE["bridge"].acknowledge(request_id)
     except (OSError, RuntimeError) as error:
@@ -749,6 +755,28 @@ def next_increment_path(filepath):
     return filepath[: match.start(1)] + next_number + filepath[match.end(1) :]
 
 
+def is_increment_target(source_filepath, target_filepath):
+    source_match = re.search(
+        r"_(\d+)(?=\.blend$)",
+        source_filepath,
+        re.IGNORECASE,
+    )
+    target_match = re.search(
+        r"_(\d+)(?=\.blend$)",
+        target_filepath,
+        re.IGNORECASE,
+    )
+    if source_match is None or target_match is None:
+        return False
+    same_base = (
+        source_filepath[: source_match.start(1)]
+        == target_filepath[: target_match.start(1)]
+        and source_filepath[source_match.end(1) :].casefold()
+        == target_filepath[target_match.end(1) :].casefold()
+    )
+    return same_base and int(target_match.group(1)) > int(source_match.group(1))
+
+
 class FossaChecklistItem(bpy.types.PropertyGroup):
     name: bpy.props.StringProperty(name="Item")
     checked: bpy.props.BoolProperty(
@@ -784,14 +812,14 @@ class FOSSA_OT_increment(bpy.types.Operator):
         if requested_target:
             try:
                 target_path = Path(requested_target).expanduser().resolve()
-                expected_target = Path(target).expanduser().resolve()
+                source_path = Path(source).expanduser().resolve()
             except (OSError, RuntimeError):
                 self.report({"ERROR"}, "Could not resolve the PowerSave target path")
                 return {"CANCELLED"}
-            if target_path != expected_target:
+            if not is_increment_target(str(source_path), str(target_path)):
                 self.report(
                     {"ERROR"},
-                    "PowerSave target does not match the next Fossa increment",
+                    "PowerSave target must be a later version of the checked-out file",
                 )
                 return {"CANCELLED"}
             target = str(target_path)
@@ -1052,6 +1080,9 @@ REQUIRED_CUSTOM_HANDLERS = (
 
 
 def register():
+    bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY] = (
+        _powersave_checkout_state
+    )
     STATE["shutting_down"] = False
     missing_handlers = [
         handler_name
@@ -1119,6 +1150,11 @@ def register():
 
 
 def unregister():
+    if (
+        bpy.app.driver_namespace.get(POWERSAVE_CHECKOUT_STATE_KEY)
+        is _powersave_checkout_state
+    ):
+        del bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY]
     for handler_name, callback in HANDLER_BINDINGS:
         handlers = getattr(bpy.app.handlers, handler_name, None)
         if handlers is not None and callback in handlers:

@@ -42,6 +42,16 @@ class Populators:
         "Animate characters with graybox",
         "Composite a shot",
     }
+    ACTION_DISPLAY_NAMES = {
+        "Work on a character model": "Char Model",
+        "Work on a character rig": "Char Rig",
+        "Work on a prop": "Prop",
+        "Graybox": "Graybox",
+        "Animate characters with graybox": "Animation",
+        "Work on a set": "Set",
+        "Test character materials on set": "Materials",
+        "Composite a shot": "Composite",
+    }
 
     @staticmethod
     def project_from_git_record(project_id, record):
@@ -87,7 +97,7 @@ class Populators:
         return project
 
     @staticmethod
-    def git_file_rows(state):
+    def git_file_rows(state, show_checklist_percentages=False):
         artists = state.get("artists", {})
         files = state.get("files", {})
         if not isinstance(artists, dict):
@@ -187,6 +197,7 @@ class Populators:
                     "Composite": BlenderFileActions.COMPOSITE.value,
                 }.get(action_prefix, "Unknown")
             file_status = str(metadata.get("status", "WIP")).upper()
+            display_action = Populators.ACTION_DISPLAY_NAMES.get(action, action)
             approvals_visible = (
                 bool(metadata.get("unlock_requested"))
                 or isinstance(metadata.get("ssot_promotion_pending"), dict)
@@ -199,6 +210,9 @@ class Populators:
                 "project_name": str(project_name or ""),
                 "action": action,
                 "status": file_status,
+                "checklist_complete": (
+                    checklist_total > 0 and checklist_count == checklist_total
+                ),
                 "version": version,
                 "checked_out_by": owner,
                 "unlock_requested": bool(metadata.get("unlock_requested", False)),
@@ -211,10 +225,34 @@ class Populators:
                         str(project_name or ""),
                         details,
                         version,
-                        action,
+                        display_action,
                         file_status,
-                        f"{checklist_count}/{checklist_total}",
+                        (
+                            f"{round(checklist_count * 100 / checklist_total)}%"
+                            if show_checklist_percentages and checklist_total
+                            else (
+                                f"{checklist_count}/{checklist_total}"
+                                if checklist_total
+                                else ""
+                            )
+                        ),
                         f"{approval_count}/2" if approvals_visible else "",
+                    ),
+                    "tags": (
+                        ("ssot",)
+                        if file_status == "SSOT"
+                        else ("checklist_complete",)
+                        if (
+                            checklist_total > 0
+                            and checklist_count == checklist_total
+                            and not metadata.get("unlock_requested")
+                            and not isinstance(
+                                metadata.get("ssot_promotion_pending"),
+                                dict,
+                            )
+                            and not metadata.get("unlock_ssot_ready")
+                        )
+                        else ()
                     ),
                 }
             )
@@ -730,19 +768,27 @@ class Populators:
                 values = row["values"]
                 filepath = row["filepath"]
                 metadata = row["metadata"]
+                tags = row.get("tags", ())
             else:
                 values = row
                 filepath = ""
                 metadata = {}
+                tags = ()
             item = (
                 hashlib.sha256(filepath.encode("utf-8")).hexdigest()
                 if filepath
                 else hashlib.sha256(repr(values).encode("utf-8")).hexdigest()
             )
             if treeview.exists(item):
-                treeview.item(item, values=values)
+                treeview.item(item, values=values, tags=tags)
             else:
-                treeview.insert("", "end", iid=item, values=values)
+                treeview.insert(
+                    "",
+                    "end",
+                    iid=item,
+                    values=values,
+                    tags=tags,
+                )
             visible_items.add(item)
             if item not in ref.all_files_item_ids:
                 ref.all_files_item_ids.append(item)

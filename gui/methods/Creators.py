@@ -3,6 +3,7 @@ from tkinter import ttk
 from pathlib import Path
 
 from methods.Filters import Filters
+from methods.Populators import Populators
 from objects.Project import Project, Status
 
 class CreatorsMaintab:
@@ -18,6 +19,11 @@ class CreatorsMaintab:
             label="Decrease Font Size",
             command=ref.decrease_font_size,
         )
+        appearance_menu.add_checkbutton(
+            label="Show Checklist As Percentages",
+            variable=ref.show_checklist_percentages_var,
+            command=ref._toggle_checklist_percentage_display,
+        )
         menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
         settings_menu = tk.Menu(menu_bar, tearoff=False)
         settings_menu.add_command(
@@ -30,6 +36,10 @@ class CreatorsMaintab:
         tools_menu.add_command(
             label="Fix Crashed Checkouts",
             command=ref._show_checkouts,
+        )
+        tools_menu.add_command(
+            label="Fix Missing Incrementals",
+            command=ref._fix_missing_incrementals,
         )
         tools_menu.add_command(
             label="Show Approval Log",
@@ -330,6 +340,34 @@ class CreatorsMaintab:
     
     @staticmethod
     def create_locks_details_buttons(ref):
+        notes_frame = ttk.Frame(ref.locks_details_frame)
+        notes_frame.pack(side="top", fill="both", expand=True, pady=(0, 8))
+        ttk.Label(
+            notes_frame,
+            text="File Notes",
+            font=ref.treeview_heading_font_small,
+            anchor="w",
+        ).pack(side="top", fill="x", pady=(0, 2))
+        notes_text = tk.Text(
+            notes_frame,
+            height=8,
+            wrap="word",
+            font=ref.treeview_font,
+            state="disabled",
+            exportselection=False,
+            takefocus=False,
+            bg="#2B2D32",
+        )
+        notes_scrollbar = ttk.Scrollbar(
+            notes_frame,
+            orient=tk.VERTICAL,
+            command=notes_text.yview,
+        )
+        notes_text.configure(yscrollcommand=notes_scrollbar.set)
+        notes_text.pack(side="left", fill="both", expand=True)
+        notes_scrollbar.pack(side="right", fill="y")
+        ref.all_files_notes_text = notes_text
+
         ref.open_file_button = ttk.Button(
             ref.locks_details_frame,
             text="Open File",
@@ -343,9 +381,9 @@ class CreatorsMaintab:
             ref.locks_details_frame,
             text="Open SSOT Checklist",
         )
-        ref.open_file_button.pack(pady=10, fill='x', expand=True)
-        ref.view_ssot_checklist_button.pack(pady=5, fill='x', expand=True)
-        ref.request_unlock_ssot_button.pack(pady=5, fill='x', expand=True)
+        ref.open_file_button.pack(side="bottom", pady=5, fill="x")
+        ref.view_ssot_checklist_button.pack(side="bottom", pady=5, fill="x")
+        ref.request_unlock_ssot_button.pack(side="bottom", pady=5, fill="x")
     
     @staticmethod
     def create_locks_treeview(ref):
@@ -356,6 +394,33 @@ class CreatorsMaintab:
         ref.all_files_filter_var = tk.StringVar()
         ref.all_files_filter_entry = ttk.Entry(filter_frame, textvariable=ref.all_files_filter_var)
         ref.all_files_filter_entry.pack(side='left', fill='x', expand=True)
+        ttk.Label(filter_frame, text="Type:").pack(side="left", padx=(8, 4))
+        ref.all_files_type_filter_var = tk.StringVar(value="All types")
+        ref.all_files_type_filter = ttk.Combobox(
+            filter_frame,
+            textvariable=ref.all_files_type_filter_var,
+            values=(
+                "All types",
+                *Populators.ACTION_DISPLAY_NAMES.values(),
+            ),
+            state="readonly",
+            width=13,
+        )
+        ref.all_files_type_filter.pack(side="right")
+        filter_options_frame = ttk.Frame(ref.locks_frame)
+        filter_options_frame.pack(
+            fill="x",
+            side="top",
+            padx=5,
+            pady=(0, 5),
+        )
+        ref.all_files_latest_only_var = tk.BooleanVar(ref, value=False)
+        ttk.Checkbutton(
+            filter_options_frame,
+            text="Show only latest version of each file",
+            variable=ref.all_files_latest_only_var,
+            command=lambda: Filters.filter_all_files_treeview(ref),
+        ).pack(side="left")
 
         treeview = ttk.Treeview(
             ref.locks_frame,
@@ -365,6 +430,16 @@ class CreatorsMaintab:
         
         treeview.config(style="Small.Treeview.Heading")
         treeview.config(style="Small.Treeview")
+        treeview.tag_configure(
+            "ssot",
+            background="#1f4d2e",
+            foreground="#ffffff",
+        )
+        treeview.tag_configure(
+            "checklist_complete",
+            background="#f2d675",
+            foreground="#111111",
+        )
         
         treeview.column("Status", width=100, stretch=False)
         treeview.column("Details", width=220, stretch=True)
@@ -391,6 +466,10 @@ class CreatorsMaintab:
         ref.all_files_item_ids = []
         ref.all_files_detached_item_ids = set()
         ref.all_files_filter_var.trace_add(
+            "write",
+            lambda *_: Filters.filter_all_files_treeview(ref),
+        )
+        ref.all_files_type_filter_var.trace_add(
             "write",
             lambda *_: Filters.filter_all_files_treeview(ref),
         )
