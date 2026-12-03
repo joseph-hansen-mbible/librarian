@@ -28,4 +28,3 @@ _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 ### Recent Files table
 
 - [ ] **P2** "Show Only Mine" checkbox
-- [ ] **P2** Pretty format date- relative (10 min ago, 9 hours ago, 3 days ago, etc). Use https://github.com/django/django/blob/main/django/utils/timesince.py as reference. Make date column less wide
