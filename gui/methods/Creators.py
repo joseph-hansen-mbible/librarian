@@ -430,7 +430,7 @@ class CreatorsMaintab:
             padx=5,
             pady=(0, 5),
         )
-        ref.all_files_latest_only_var = tk.BooleanVar(ref, value=False)
+        ref.all_files_latest_only_var = tk.BooleanVar(ref, value=True)
         ttk.Checkbutton(
             filter_options_frame,
             text="Show only latest version of each file",
