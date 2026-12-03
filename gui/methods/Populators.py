@@ -713,6 +713,14 @@ class Populators:
     
     @staticmethod
     def populate_recent_files_treeview(ref, rows=None):
+        
+        if rows is not None:
+            for r in rows:
+                t = r.get("values", [])
+                u = list(t)
+                u[2] = datetime.strptime(u[2], '%Y-%m-%d %H:%M').strftime('%b. %d %I:%M %p') if u[2] else ''
+                r["values"] = tuple(u)
+        
         treeview = ref.recent_files_treeview
         selection = treeview.selection()
         focused_item = treeview.focus()

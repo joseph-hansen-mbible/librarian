@@ -563,10 +563,10 @@ class CreatorsMaintab:
             background="#082f4f",
             foreground="#ffffff",
         )
-        treeview.column("Status", width=70, minwidth=60, stretch=False)
-        treeview.column("Date", width=100, minwidth=90, stretch=True)
-        treeview.column("Artist", width=85, minwidth=70, stretch=False)
-        treeview.column("File", width=220, minwidth=180, stretch=True)
+        treeview.column("Status", width=60, stretch=False)
+        treeview.column("Date", width=80, stretch=True)
+        treeview.column("Artist", width=110, minwidth=70, stretch=False)
+        treeview.column("File", width=240, minwidth=180, stretch=True)
         for column in columns:
             treeview.heading(
                 column,

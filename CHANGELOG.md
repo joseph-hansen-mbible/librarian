@@ -35,6 +35,7 @@
 - [x] Fix note section height
 - [x] Increased row spacing
 - [x] Limit recent files to 8, sort by recently opened https://github.com/joseph-hansen-mbible/librarian/issues/9
+- [x] Prettify date
 
 ---
 

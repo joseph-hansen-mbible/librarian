@@ -107,6 +107,7 @@ def FossaUpdateMainFileLists(ref, schedule):
         ref,
         database_snapshot,
     )
+            
     Populators.populate_current_files_table(ref, rows)
     Populators.populate_locks_treeview(ref, all_files_rows)
     Populators.populate_recent_files_treeview(ref, recent_files_rows)
@@ -256,15 +257,6 @@ def _BuildBlenderFileListRows(ref, database):
                 "opened_at": opened_at if isinstance(opened_at, str) else "",
             }
         )
-    recent_files_rows.sort(
-        key=lambda row: (
-            bool(row["opened_at"]),
-            row["opened_at"],
-            row["values"][1].casefold(),
-            row["values"][0].casefold(),
-        ),
-        reverse=True,
-    )
     return all_files_rows, recent_files_rows
 
 def _ProjectNameForPath(ref, filepath):
