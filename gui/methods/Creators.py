@@ -32,12 +32,19 @@ class CreatorsMaintab:
         )
         menu_bar.add_cascade(label="Settings", menu=settings_menu)
         tools_menu = tk.Menu(menu_bar, tearoff=False)
-        tools_menu.add_command(label="Refresh", command=ref.refresh_git_state)
-        tools_menu.add_command(
+        
+        diagnostics_menu = tk.Menu(tools_menu, tearoff=False)
+        tools_menu.add_cascade(label="Diagnostics", menu=diagnostics_menu)
+        
+        fixes_menu = tk.Menu(tools_menu, tearoff=False)
+        tools_menu.add_cascade(label="Fixes", menu=fixes_menu)
+        
+        diagnostics_menu.add_command(label="Refresh", command=ref.refresh_git_state)
+        fixes_menu.add_command(
             label="Fix Crashed Checkouts",
             command=ref._show_checkouts,
         )
-        tools_menu.add_command(
+        fixes_menu.add_command(
             label="Fix Missing Incrementals",
             command=ref._fix_missing_incrementals,
         )
@@ -45,15 +52,15 @@ class CreatorsMaintab:
             label="Show Approval Log",
             command=ref._show_approval_log,
         )
-        tools_menu.add_command(
+        diagnostics_menu.add_command(
             label="Diagnose Git Metadata Storage",
             command=ref._show_storage_diagnostic,
         )
-        tools_menu.add_command(
+        diagnostics_menu.add_command(
             label="Process Pending Metadata",
             command=ref._process_pending_metadata,
         )
-        tools_menu.add_command(
+        fixes_menu.add_command(
             label="Restart Fossa",
             command=ref._confirm_restart,
         )

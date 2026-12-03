@@ -11,6 +11,10 @@
 
 ### UI Improvements
 
+#### General
+
+- [x] Clean up Tools menu, add Fixes and Diagnostics submenus
+
 #### All Files table
 
 - [x] Checklist tooltips: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
