@@ -570,23 +570,6 @@ class GitDialogMethods:
             "\n".join(lines) if lines else "No approval activity logged.",
         )
 
-    def _show_git_log(self, title):
-        if self.repository is None:
-            return self._show_text_popup(
-                title,
-                "Connect to Git in Settings to view records.",
-            )
-        try:
-            records = self.repository._run_git(
-                "log",
-                "-25",
-                "--date=iso",
-                "--format=%h %ad %an%n    %s%n    %(trailers)",
-            ).stdout
-        except GitMetadataError as error:
-            records = f"Could not read Git records: {error}"
-        return self._show_text_popup(title, records or "No Git records yet.")
-
     def _show_storage_diagnostic(self):
         bridge_path = (
             self._bridge.database_path

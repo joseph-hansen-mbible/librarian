@@ -46,10 +46,6 @@ class CreatorsMaintab:
             command=ref._show_approval_log,
         )
         tools_menu.add_command(
-            label="Open Records",
-            command=lambda: ref._show_git_log("Fossa Records"),
-        )
-        tools_menu.add_command(
             label="Diagnose Git Metadata Storage",
             command=ref._show_storage_diagnostic,
         )

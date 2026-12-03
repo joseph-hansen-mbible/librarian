@@ -33,61 +33,6 @@ from workers.blender_session import (
 CLOSE_APPLICATION_TIMEOUT_MS = 1_000
 CLOSE_APPLICATION_POLL_MS = 50
 
-def _OpenRecordsPopup(ref):
-    records_path = (
-        ref.database.network_base_path
-        / "fossa"
-        / f"{core.LFRoles.RECORDS.value}.flf"
-    )
-
-    popup = tk.Toplevel(ref.main_window)
-    popup.title("Fossa Records")
-    popup.geometry("900x600")
-    popup.transient(ref.main_window)
-
-    text_frame = ttk.Frame(popup)
-    text_frame.pack(fill="both", expand=True, padx=10, pady=10)
-
-    text = tk.Text(
-        text_frame,
-        wrap="none",
-        font=ref.status_font,
-    )
-    vertical_scrollbar = ttk.Scrollbar(
-        text_frame,
-        orient="vertical",
-        command=text.yview,
-    )
-    horizontal_scrollbar = ttk.Scrollbar(
-        text_frame,
-        orient="horizontal",
-        command=text.xview,
-    )
-    text.configure(
-        yscrollcommand=vertical_scrollbar.set,
-        xscrollcommand=horizontal_scrollbar.set,
-    )
-
-    text.grid(row=0, column=0, sticky="nsew")
-    vertical_scrollbar.grid(row=0, column=1, sticky="ns")
-    horizontal_scrollbar.grid(row=1, column=0, sticky="ew")
-    text_frame.rowconfigure(0, weight=1)
-    text_frame.columnconfigure(0, weight=1)
-
-    try:
-        if records_path.is_file():
-            records = records_path.read_text(
-                encoding="utf-8",
-                errors="replace",
-            )
-        else:
-            records = "No records file exists yet."
-    except OSError as error:
-        records = f"Could not read records: {error}"
-
-    text.insert("1.0", records)
-    text.configure(state="disabled")
-
 def _ShowDatabaseDiagnostic(ref):
     configured_path = ref.network_base_path_variable.get().strip()
     if not configured_path:
@@ -145,21 +90,6 @@ def _ShowDatabaseDiagnostic(ref):
         text="Copy Diagnostic",
         command=copy_report,
     ).pack(pady=(0, 10))
-
-def _FreeUpStuckWorkers(ref):
-    try:
-        core.FossaWorker.DestroyAll()
-        messagebox.showinfo(
-            "Free Up Stuck Workers",
-            "All active Fossa workers were destroyed.",
-            parent=ref.main_window,
-        )
-    except Exception as error:
-        messagebox.showerror(
-            "Free Up Stuck Workers",
-            f"Could not destroy all active workers: {error}",
-            parent=ref.main_window,
-        )
 
 def _ShowApprovalLog(ref):
     popup = tk.Toplevel(ref.main_window)
@@ -726,16 +656,8 @@ def FossaMenus(ref):
         command=lambda: _ShowApprovalLog(ref),
     )
     tools_menu.add_command(
-        label="Open Records",
-        command=lambda: _OpenRecordsPopup(ref),
-    )
-    tools_menu.add_command(
         label="Diagnose Database Storage",
         command=lambda: _ShowDatabaseDiagnostic(ref),
-    )
-    tools_menu.add_command(
-        label="Free Up Stuck Workers",
-        command=lambda: _FreeUpStuckWorkers(ref),
     )
     tools_menu.add_command(
         label="Restart Fossa",
