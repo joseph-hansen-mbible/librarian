@@ -18,6 +18,7 @@
 - [x] Moved Details column to first position
 - [x] On populate or update, sort by Details so versions are grouped together
 - [x] Increased row spacing
+- [x] Items in SSOT approval should also have yellow background until approved  https://github.com/joseph-hansen-mbible/librarian/issues/7
 
 #### Currently Checked-Out table
 

@@ -242,7 +242,7 @@ class Populators:
                     ),
                     "tags": (
                         ("ssot",)
-                        if file_status == "SSOT"
+                        if file_status == "SSOT" or (checklist_count == checklist_total and metadata.get("unlock_requested") == True)
                         else ("checklist_complete",)
                         if (
                             checklist_total > 0
