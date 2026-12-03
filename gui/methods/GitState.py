@@ -170,6 +170,9 @@ class GitStateMethods:
             state,
             self.show_checklist_percentages_var.get(),
         )
+        
+        recent = self.sort_and_filter_recent_files(recent)
+        
         Populators.populate_current_files_table(self, current)
         Populators.populate_locks_treeview(self, all_files)
         Populators.populate_recent_files_treeview(self, recent)
@@ -184,6 +187,15 @@ class GitStateMethods:
             self._check_project_approvals()
         self._update_file_buttons()
         self._check_scheduled_pending_approvals()
+        
+    def sort_and_filter_recent_files(self, recent_files):
+        # Sort recent files by opened_at timestamp (most recent first) and filter to the 8 most recent files
+        sorted_recent_files = sorted(
+            recent_files,
+            key=lambda row: row["values"][2],
+            reverse=True
+        )
+        return sorted_recent_files[:8]
 
     def _toggle_checklist_percentage_display(self):
         enabled = bool(self.show_checklist_percentages_var.get())
