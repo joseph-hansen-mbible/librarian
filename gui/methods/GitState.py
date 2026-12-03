@@ -15,6 +15,56 @@ class GitStateMethods:
     CHECKOUT_REMINDER_AGE = timedelta(hours=12)
 
     @staticmethod
+    def fossa_update_required(state, current_version, current_artist=None):
+        if (
+            not isinstance(current_version, int)
+            or isinstance(current_version, bool)
+            or current_version <= 0
+        ):
+            raise ValueError("Fossa version must be a positive integer")
+        artists = state.get("artists", {})
+        if not isinstance(artists, dict):
+            raise GitMetadataError("Artists metadata must be a JSON object")
+        ahead = 0
+        for artist, artist_state in artists.items():
+            if not isinstance(artist_state, dict):
+                raise GitMetadataError(
+                    f"Artist state for {artist!r} must be a JSON object"
+                )
+            if "fossa_version" not in artist_state:
+                continue
+            version = artist_state["fossa_version"]
+            if not isinstance(version, int) or isinstance(version, bool):
+                raise GitMetadataError(
+                    f"Fossa version for {artist!r} must be an integer"
+                )
+            if artist != current_artist and version > current_version:
+                ahead += 1
+        return ahead >= 2
+
+    def _publish_fossa_version(self, state):
+        artist = self.selected_who
+        if not artist:
+            return
+        artists = state.setdefault("artists", {})
+        if not isinstance(artists, dict):
+            raise GitMetadataError("Artists metadata must be a JSON object")
+        artist_state = artists.get(artist, {})
+        if not isinstance(artist_state, dict):
+            raise GitMetadataError(
+                f"Artist state for {artist!r} must be a JSON object"
+            )
+        version = self.FOSSA_VERSION
+        if artist_state.get("fossa_version") == version:
+            return
+        self.repository.transact_publish_fossa_version(
+            uuid4().hex,
+            artist,
+            version,
+        )
+        artists.setdefault(artist, {})["fossa_version"] = version
+
+    @staticmethod
     def stale_checkout_items(state, artist, now=None):
         if not artist:
             return []
@@ -51,6 +101,35 @@ class GitStateMethods:
             self.git_status_message_var.set(f"Refresh failed: {error}")
             if show_errors:
                 self._update_status_bar()
+            return
+        try:
+            if self.fossa_update_required(
+                state,
+                self.FOSSA_VERSION,
+                self.selected_who,
+            ):
+                self.git_status_var.set("Fossa update required")
+                self.git_status_message_var.set(
+                    "You must update to the latest version!"
+                )
+                self._update_status_bar()
+                messagebox.showerror(
+                    "Fossa update required",
+                    "You must update to the latest version!",
+                    parent=self.main_window,
+                )
+                self._close()
+                return
+            self._publish_fossa_version(state)
+        except (GitMetadataError, OSError, ValueError) as error:
+            self.git_status_var.set("Fossa version could not be published")
+            self.git_status_message_var.set(str(error))
+            if show_errors:
+                messagebox.showerror(
+                    "Could not publish Fossa version",
+                    str(error),
+                    parent=self.main_window,
+                )
             return
         projects = state.get("projects", {})
         if not isinstance(projects, dict):

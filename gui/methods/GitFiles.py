@@ -101,8 +101,6 @@ class GitFileMethods:
                 continue
             known = sorted(group["known"], key=lambda item: item[0])
             _seed_version, _seed_path, seed_metadata = known[-1]
-            if str(seed_metadata.get("status", "wip")).casefold() == "ssot":
-                continue
             actual_versions = []
             for path in parent.iterdir():
                 match = GitFileMethods.INCREMENTAL_FILENAME.match(path.name)

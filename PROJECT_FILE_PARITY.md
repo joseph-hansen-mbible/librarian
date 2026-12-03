@@ -24,6 +24,8 @@ Already present:
 - Checklist and notes values are stored in the `.blend` file and can be synchronized as metadata.
 - Existing local tests exercise a three-clone Git remote, project approvals, checkout conflicts, metadata updates, and mocked Blender file creation.
 - Git metadata is rooted at `fossa-data/metadata.json` in the hardcoded `museumofthebible/blender-tools` repository; Blender shutdown and native incremental-save outcomes use the custom Blender handlers when available.
+- Each user's latest `FOSSA_VERSION` is published to Git metadata; Fossa requires an update when at least two other recorded users are running a newer version.
+- Saving a managed file outside the configured network folder creates a local, unmanaged copy and checks in the shared source; local copies do not enter shared file lists or checkout state.
 - Project and SSOT decisions are archived in Git metadata; dismissed project-approval dialogs can be reopened.
 - All Files shows action, parsed asset details, checklist ratio, and SSOT approval count; an All Files entry without file metadata is initialized from its filename on checkout.
 - Blender owns file opening, creation, and SSOT-copy operations. Only paths listed in All Files (file metadata, current files, or recent files) are checkout-managed; project-folder location alone is not enough. Blender closes a listed file only after Fossa confirms the checkout is denied. Unlisted or unverified files remain open.
@@ -32,7 +34,7 @@ Known incomplete or regressed behavior:
 
 - “Fix Crashed Checkouts” is an explicit, audited manual release; it cannot verify that another artist's Blender process has actually stopped.
 - Blender commands stuck in `processing` have no recovery lease, and completed/failed command records have no retention cleanup.
-- File inventory is not discovered by scanning the share. Managed files enter the inventory when created in Fossa or first checked out; recognized filenames seed their action details and checklist.
+- File inventory is not generally discovered by scanning the share. Managed files enter the inventory when created in Fossa or first checked out; recognized filenames seed their action details and checklist. The manual “Fix Missing Incrementals” scan can recover unregistered sibling versions even when the newest known version is SSOT.
 - Increment target preflight and Git reservation are not atomic with the network-share save; a physical target collision racing the preflight needs production validation.
 - The configured Blender 4.4.3 build exposes `exit_pre` and `save_incremental_post`, but not `save_incremental_fail`; the latter handler is therefore optional and was not exercised in this build.
 - Real Blender 4.4, macOS, mounted-share, and GitHub testing remains outstanding.

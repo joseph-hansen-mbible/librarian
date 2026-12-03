@@ -459,6 +459,36 @@ class GitMetadataRepository:
             f"Metadata changed during all {self.max_retries} retry attempts"
         )
 
+    def transact_publish_fossa_version(
+        self,
+        operation_id,
+        artist,
+        version,
+    ):
+        artist = str(artist).strip()
+        if not artist:
+            raise ValueError("Artist must not be empty")
+        if (
+            not isinstance(version, int)
+            or isinstance(version, bool)
+            or version <= 0
+        ):
+            raise ValueError("Fossa version must be a positive integer")
+
+        def publish(state):
+            artists = state.setdefault("artists", {})
+            if not isinstance(artists, dict):
+                raise GitMetadataError("Artists state must be a JSON object")
+            artist_state = artists.setdefault(artist, {})
+            if not isinstance(artist_state, dict):
+                raise GitMetadataError(
+                    f"Artist state for {artist!r} must be a JSON object"
+                )
+            artist_state["fossa_version"] = version
+            return True
+
+        return self.transact(operation_id, publish)
+
     def transact_checkout(
         self,
         operation_id,
