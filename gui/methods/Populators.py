@@ -242,12 +242,11 @@ class Populators:
                     ),
                     "tags": (
                         ("ssot",)
-                        if file_status == "SSOT" or (checklist_count == checklist_total and metadata.get("unlock_requested") == True)
+                        if file_status == "SSOT"
                         else ("checklist_complete",)
                         if (
                             checklist_total > 0
                             and checklist_count == checklist_total
-                            and not metadata.get("unlock_requested")
                             and not isinstance(
                                 metadata.get("ssot_promotion_pending"),
                                 dict,
