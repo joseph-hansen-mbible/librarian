@@ -714,7 +714,6 @@ class Populators:
     
     @staticmethod
     def populate_recent_files_treeview(ref, rows=None):
-        
         if rows is not None:
             for r in rows:
                 t = r.get("values", [])
@@ -731,6 +730,11 @@ class Populators:
             had_widget_focus = False
         else:
             had_widget_focus = widget_focus == treeview
+            
+        if not hasattr(ref, "recent_files_item_ids"):
+            ref.recent_files_item_ids = []
+        if not hasattr(ref, "recent_files_detached_item_ids"):
+            ref.recent_files_detached_item_ids = set()
         ref.recent_file_paths = {}
         ref.recent_file_checkout_owners = {}
         ref.recent_file_metadata = {}
@@ -764,9 +768,15 @@ class Populators:
             ref.recent_file_checkout_owners[item_id] = row["checked_out_by"]
             ref.recent_file_metadata[item_id] = row["metadata"]
             treeview.move(item_id, "", index)
+            
         for item_id in treeview.get_children(""):
+            if item_id not in ref.recent_files_item_ids:
+                ref.recent_files_item_ids.append(item_id)
             if item_id not in visible_items:
                 treeview.delete(item_id)
+                if item_id in ref.recent_files_detached_item_ids:
+                    ref.recent_files_detached_item_ids.remove(item_id)
+                
         if selection and selection[0] in visible_items:
             treeview.selection_set(selection)
         if focused_item in visible_items:

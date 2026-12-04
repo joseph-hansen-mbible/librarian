@@ -271,6 +271,14 @@ class CreatorsMaintab:
     def create_recent_files_note_frame(ref):
         notes_frame = ttk.Frame(ref.recent_files_frame)
         notes_frame.pack(side='top', fill='x', expand=False, pady=(5, 0))
+        
+        ref.recent_files_mine_only = tk.BooleanVar(ref, value=False)
+        ttk.Checkbutton(
+            notes_frame,
+            text="Show only mine",
+            variable=ref.recent_files_mine_only,
+            command=lambda: Filters.filter_mine_only_recents(ref),
+        ).pack(side="top", anchor="w")
 
         ttk.Label(
             notes_frame,
@@ -486,6 +494,8 @@ class CreatorsMaintab:
         ref.locks_treeview = treeview
         ref.all_files_item_ids = []
         ref.all_files_detached_item_ids = set()
+        ref.recent_files_detached_item_ids = set()
+        ref.recent_files_item_ids = []
         Filters.bind_checklist_tooltip(ref, treeview)
         ref.all_files_filter_var.trace_add(
             "write",

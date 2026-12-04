@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
 import re
+from weakref import ref
 
 class Filters:    
     @staticmethod
@@ -142,6 +143,37 @@ class Filters:
                 filter_callback,
             ),
         )
+        
+    @staticmethod
+    def filter_mine_only_recents(ref):
+        treeview = ref.recent_files_treeview
+        mine_only_filter = getattr(ref, "recent_files_mine_only", None)
+        mine_only = mine_only_filter.get() if mine_only_filter is not None else False
+        previously_detached = ref.recent_files_detached_item_ids.copy()
+        visible_items = set(treeview.get_children(""))
+        all_items = previously_detached | visible_items
+        ref.recent_files_detached_item_ids.clear()
+        
+        for item in ref.recent_files_item_ids:
+            if item not in all_items:
+                continue
+            
+            # owner = getattr(ref, "recent_file_checkout_owners", {}).get(item) This is wrong- it only looks at checkout
+            # look at actual row value for Artist
+            values = treeview.item(item, "values")
+            owner = values[1] if len(values) > 2 else None
+
+            matches_mine_only = not mine_only or owner == ref.selected_who
+            if matches_mine_only:
+                if item in previously_detached:
+                    treeview.reattach(item, "", "end")
+                else:
+                    treeview.move(item, "", "end")
+            else:
+                if item not in previously_detached:
+                    treeview.detach(item)
+                ref.recent_files_detached_item_ids.add(item)
+            
 
     @staticmethod
     def filter_all_files_treeview(ref):
