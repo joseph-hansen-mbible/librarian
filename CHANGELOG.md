@@ -9,6 +9,7 @@
 - [x] If it's not already open, open Pending Approvals window every morning at {time} - choosable between 7-9 AM. Probably need a time-zone selection in settings also.
 - [x] Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein
 - [x] Project Reports: CSV status report for characters, levels, shots, settings, and props. Prefer SSOT; otherwise choose the latest WIP version. Assets without files are Not Started.
+- [X] Font Selection in Appearance menu
 
 ### UI Improvements
 
