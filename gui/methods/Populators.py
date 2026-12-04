@@ -395,6 +395,7 @@ class Populators:
         ref.project_structure_status_label.configure(text="")
         ref.project_structure_button.configure(state="disabled")
         ref.project_structure_discard_button.configure(state="disabled")
+        ref.project_report_button.configure(state="disabled")
         ref.project_structure_button.pack_forget()
         ref.project_structure_discard_button.pack_forget()
         for listbox in (

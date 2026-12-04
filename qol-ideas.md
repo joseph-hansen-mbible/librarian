@@ -9,14 +9,12 @@ _Fix bugs first!!!!_
 _P1: Do first, P2: once P1 is done, P3: nice-to-have_
 
 - [ ] **P3** Auto-reconnect to network drive if disconnected. Not sure about feasibility- needs to work on MacOS for sure, other OS don't matter as much. Is it even possible? Will need to research. What if the Settings have fields for the SMB fields (location, username, password)? Settings are only saved locally, but I should probably still encrypt that in storage, at least username/password
-- [ ] **P3** Project Reports: Status Report- printable table, WIP/SSOT status of everything, characters, levels, settings, props. No files exist for that thing- Not Started status. Generate as PDF.
 
 ## UI Improvements
 
 ### General
 
 - [ ] **P3** Add a font-selection option to Appearance menu
-- [ ] **P2** On larger font sizes, approval popups are slightly too short, buttons are cut off
 - [ ] **P2** Add a light theme
 
 ### All Files table

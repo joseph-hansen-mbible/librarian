@@ -14,6 +14,29 @@ from gui.methods.GitConfig import GUI_ROOT, PROJECT_ROOT
 
 class GitDialogMethods:
     @staticmethod
+    def file_checkout_owners(state, filepath):
+        artists = state.get("artists", {})
+        if not isinstance(artists, dict):
+            return []
+        return sorted(
+            artist
+            for artist, artist_state in artists.items()
+            if isinstance(artist, str)
+            and isinstance(artist_state, dict)
+            and artist_state.get("current_file") == filepath
+        )
+
+    @staticmethod
+    def file_checkout_status(owners, artist):
+        if not owners:
+            return "Checked in"
+        displayed_owners = [
+            "you" if owner == artist else owner
+            for owner in owners
+        ]
+        return f"Checked out by {', '.join(displayed_owners)}"
+
+    @staticmethod
     def pending_approval_items(state, artist):
         items = []
         projects = state.get("projects", {})
@@ -101,6 +124,10 @@ class GitDialogMethods:
                             value is True for value in checklist.values()
                         ),
                         "checklist_total": len(checklist),
+                        "checkout_owners": GitDialogMethods.file_checkout_owners(
+                            state,
+                            filepath,
+                        ),
                         "approvals": approvals,
                         "rejections": rejections,
                         "required_approvals": 2,
@@ -227,6 +254,7 @@ class GitDialogMethods:
 
         populate()
         self._mark_pending_approval_opened(popup)
+        CreatorsProjectApprovals.fit_dialog_to_content(popup, 780, 620)
         return popup
 
     def _mark_pending_approval_opened(self, parent):
@@ -268,6 +296,14 @@ class GitDialogMethods:
         if not is_project:
             if item["action"]:
                 ttk.Label(card, text=f"Action: {item['action']}").pack(anchor="w")
+            checkout_status = self.file_checkout_status(
+                item.get("checkout_owners", []),
+                self.selected_who,
+            )
+            ttk.Label(
+                card,
+                text=f"File: {checkout_status}",
+            ).pack(anchor="w")
             ttk.Label(
                 card,
                 text=(
@@ -303,6 +339,26 @@ class GitDialogMethods:
 
         buttons = ttk.Frame(card)
         buttons.pack(fill="x", pady=(4, 0))
+        if not is_project:
+            files = self._state.get("files", {})
+            file_metadata = (
+                files.get(item["filepath"], {})
+                if isinstance(files, dict)
+                else {}
+            )
+            ttk.Button(
+                buttons,
+                text="Open File",
+                state=(
+                    "disabled"
+                    if item.get("checkout_owners")
+                    else "normal"
+                ),
+                command=lambda: self._checkout_and_launch(
+                    item["filepath"],
+                    file_metadata,
+                ),
+            ).pack(side="left")
         ttk.Button(
             buttons,
             text="Reject",

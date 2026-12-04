@@ -12,9 +12,6 @@ class CreatorsProjectApprovals:
         dialog = tk.Toplevel(ref.main_window)
         dialog.title("Project Changes Need Approval")
         dialog.transient(ref.main_window)
-        dialog.geometry("600x420")
-        dialog.minsize(500, 300)
-        dialog.grab_set()
 
         ttk.Label(
             dialog,
@@ -82,6 +79,22 @@ class CreatorsProjectApprovals:
             padding=(14, 6),
         ).pack(side="right")
         dialog.protocol("WM_DELETE_WINDOW", close_without_decision)
+        CreatorsProjectApprovals.fit_dialog_to_content(dialog, 600, 420)
+        dialog.grab_set()
+
+    @staticmethod
+    def fit_dialog_to_content(dialog, minimum_width, minimum_height):
+        dialog.update_idletasks()
+        screen_width = dialog.winfo_screenwidth()
+        screen_height = dialog.winfo_screenheight()
+        max_width = max(1, screen_width - 40)
+        max_height = max(1, screen_height - 80)
+        width = min(max(minimum_width, dialog.winfo_reqwidth()), max_width)
+        height = min(max(minimum_height, dialog.winfo_reqheight()), max_height)
+        x = max(0, (screen_width - width) // 2)
+        y = max(0, (screen_height - height) // 2)
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
+        dialog.minsize(width, height)
 
     @staticmethod
     def describe_project_structure_change(change):

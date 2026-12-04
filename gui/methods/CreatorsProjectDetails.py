@@ -40,6 +40,7 @@ class CreatorsProjectDetails:
             else {}
         )
         ref.selected_project = project
+        ref.project_report_button.configure(state="normal")
         ref.command_project_var.set(project.name)
         ref.project_details_label.configure(text=project.name)
         ref.project_status_var.set(project.status.value)

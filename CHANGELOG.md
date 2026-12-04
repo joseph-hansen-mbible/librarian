@@ -8,12 +8,14 @@
 - [x] Publish References.FOSSA_VERSION to each user's git metadata. If User A is on 240, and User B and User C are on 250, User A is locked out from Fossa until they update. Opening Fossa shows only "You must update to the latest version!" If only one user is ahead of other users, that's fine (testing)- but if two or more are ahead, must update.
 - [x] If it's not already open, open Pending Approvals window every morning at {time} - choosable between 7-9 AM. Probably need a time-zone selection in settings also.
 - [x] Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein
+- [x] Project Reports: CSV status report for characters, levels, shots, settings, and props. Prefer SSOT; otherwise choose the latest WIP version. Assets without files are Not Started.
 
 ### UI Improvements
 
 #### General
 
 - [x] Clean up Tools menu, add Fixes and Diagnostics submenus
+- [x] On larger font sizes, approval popups are slightly too short, buttons are cut off
 
 #### All Files table
 
@@ -22,7 +24,7 @@
 - [x] Moved Details column to first position
 - [x] On populate or update, sort by Details so versions are grouped together
 - [x] Increased row spacing
-- [x] Items in SSOT approval should also have yellow background until approved  https://github.com/joseph-hansen-mbible/librarian/issues/7
+- [x] Items in SSOT approval should also have yellow background until approved https://github.com/joseph-hansen-mbible/librarian/issues/7
 - [x] Default "Show only latest version of each file" on
 
 #### Currently Checked-Out table

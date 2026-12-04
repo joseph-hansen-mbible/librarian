@@ -6,6 +6,7 @@ import uuid
 
 from methods.CreatorsProjectApprovals import CreatorsProjectApprovals
 from methods.CreatorsProjectDetails import CreatorsProjectDetails
+from methods.ProjectReports import ProjectReports
 from methods.ProjectStructureDialogs import ProjectStructureDialogs
 from objects.Project import Project, Status
 
@@ -197,6 +198,22 @@ class CreatorsProjects:
             state="disabled",
         )
 
+        project_report_frame = ttk.Frame(project_details_frame)
+        project_report_frame.grid(
+            row=8,
+            column=0,
+            sticky="e",
+            padx=5,
+            pady=(0, 5),
+        )
+        project_report_button = ttk.Button(
+            project_report_frame,
+            text="Export Status Report (CSV)",
+            command=lambda: ProjectReports.export_selected_project_csv(ref),
+            state="disabled",
+        )
+        project_report_button.pack(side="right")
+
         ref.new_project_button = new_project_button
         ref.projects_tab = projects_tab
         ref.projects_frame = projects_frame
@@ -212,6 +229,7 @@ class CreatorsProjects:
         ref.project_structure_status_label = project_structure_status_label
         ref.project_structure_button = project_structure_button
         ref.project_structure_discard_button = project_structure_discard_button
+        ref.project_report_button = project_report_button
         ref.project_structure_frames = {
             structure_widgets[title][0]: title for title in structure_titles
         }
