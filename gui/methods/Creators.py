@@ -1,4 +1,5 @@
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
 
@@ -24,6 +25,13 @@ class CreatorsMaintab:
             variable=ref.show_checklist_percentages_var,
             command=ref._toggle_checklist_percentage_display,
         )
+        font_menu = tk.Menu(appearance_menu, tearoff=False)
+        for font_name in sorted(tkfont.families()):
+            font_menu.add_command(
+                label=font_name,
+                command=lambda name=font_name: ref.change_font(name))
+        appearance_menu.add_cascade(label="Font", menu=font_menu)
+        
         menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
         settings_menu = tk.Menu(menu_bar, tearoff=False)
         settings_menu.add_command(

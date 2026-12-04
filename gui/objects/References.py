@@ -26,6 +26,12 @@ class References:
 
         self.blender_file_path_variable.set(data.get("blender_file_path", ""))
         network_base_path = data.get("network_base_path")
+        
+        if hasattr(data, "selected_font"):
+            self.selected_font = data["selected_font"]
+        else: 
+            self.selected_font = "Helvetica"
+            
         if not isinstance(network_base_path, str):
             network_base_path = self.network_base_path_variable.get()
             if network_base_path:
@@ -104,7 +110,7 @@ class References:
     def _read_preferences(self):
         preferences_path = self._preferences_path()
         if not preferences_path.exists():
-            return {"fontsize": 0}
+            return {"fontsize": 0, "selected_font": "Helvetica"}
         with preferences_path.open(mode="r", encoding="utf-8") as file:
             data = json.load(file)
         if not isinstance(data, dict):
@@ -293,6 +299,28 @@ class References:
         ref.main_window.minsize(1200, 550)
         
         ref.save_font_size(-1)
+        
+    def change_font(self, font_name):
+        ref = self
+        ref.selected_font = font_name
+        ref.command_font.config(family=font_name)
+        ref.treeview_heading_font.config(family=font_name)
+        ref.treeview_font.config(family=font_name)
+        ref.label_font.config(family=font_name)
+        ref.status_font.config(family=font_name)
+        for font in ref.scaled_system_fonts:
+            font.config(family=font_name)
+
+        ref.small_treeview_font.config(family=font_name)
+        ref.treeview_heading_font_small.config(family=font_name)
+        ref.gray_font.config(family=font_name)
+        
+        ref.save_selected_font(font_name)
+    
+    def save_selected_font(self, font_name):
+        data = self._read_preferences()
+        data["selected_font"] = font_name
+        self._write_preferences(data)
     
     def _update_file_treeview_row_heights(self):
         style = ttk.Style(self.main_window)
@@ -307,25 +335,26 @@ class References:
 
     def setup_fonts(self):
         ref = self
+        ref.selected_font = "Helvetica"
         style = ttk.Style(ref.main_window)
-        ref.command_font = tkFont.Font(family="Helvetica", size=13, weight="bold")
+        ref.command_font = tkFont.Font(family=ref.selected_font, size=13, weight="bold")
         ref.scaled_system_fonts = [
             tkFont.nametofont(name)
             for name in ("TkDefaultFont", "TkMenuFont", "TkTextFont")
         ]
         style.configure("CommandBar.TLabel", font=ref.command_font)
-        ref.treeview_heading_font = tkFont.Font(family="Helvetica", size=13, weight="normal")
+        ref.treeview_heading_font = tkFont.Font(family=ref.selected_font, size=13, weight="normal")
         style.configure("Treeview.Heading", font=ref.treeview_heading_font)
-        ref.treeview_heading_font_small = tkFont.Font(family="Helvetica", size=11, weight="normal")
+        ref.treeview_heading_font_small = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
         style.configure("Small.Treeview.Heading", font=ref.treeview_heading_font_small)
-        ref.treeview_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
+        ref.treeview_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
         style.configure('Treeview', font=ref.treeview_font)
         style.configure("RecentFiles.Treeview", font=ref.treeview_font)
         style.configure(
             "RecentFiles.Treeview.Heading",
             font=ref.treeview_heading_font,
         )
-        ref.small_treeview_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
+        ref.small_treeview_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
         style.configure('Small.Treeview', font=ref.small_treeview_font)
         style.configure("AllFiles.Treeview", font=ref.small_treeview_font)
         style.configure(
@@ -333,7 +362,7 @@ class References:
             font=ref.treeview_heading_font_small,
         )
         ref._update_file_treeview_row_heights()
-        ref.gray_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
+        ref.gray_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
         style.configure("Gray.TLabel", font=ref.gray_font, foreground="#b7b7b7")
         style.configure("CurrentFiles.TFrame", background="#2b2d32")
         style.configure("CurrentFiles.TLabel", background="#2b2d32")
@@ -349,6 +378,6 @@ class References:
             foreground="#ffffff",
             background="#082f4f",
         )
-        ref.label_font = tkFont.Font(family="Helvetica", size=11, weight="normal")
-        ref.status_font = tkFont.Font(family="Helvetica", size=8, weight="normal", slant="italic")
+        ref.label_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
+        ref.status_font = tkFont.Font(family=ref.selected_font, size=8, weight="normal", slant="italic")
         style.configure('TLabelframe.Label', font=ref.label_font)
