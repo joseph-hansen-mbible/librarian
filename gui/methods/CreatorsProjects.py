@@ -278,9 +278,7 @@ class CreatorsProjects:
         def update_folder_preview(*_args):
             name = name_var.get().strip()
             if name and network_root:
-                folder_preview_var.set(
-                    str(Path(network_root).expanduser() / name)
-                )
+                folder_preview_var.set(str(Path(network_root).expanduser() / name))
             elif network_root:
                 folder_preview_var.set(network_root)
             else:
@@ -460,10 +458,8 @@ class CreatorsProjects:
             if not ref.selected_who:
                 raise ValueError("Select Who Am I before creating a project.")
             repository = getattr(ref, "git_repository", None)
-            if repository is None and (
-                not ref.database_connected or ref.database is None
-            ):
-                raise ConnectionError("The database is not connected.")
+            if repository is None:
+                raise ConnectionError("The Git metadata repository is not connected.")
 
             if project_directory.exists():
                 if not project_directory.is_dir():
@@ -476,35 +472,21 @@ class CreatorsProjects:
                 project_directory.mkdir()
                 created_directory = True
 
-            if repository is not None:
-                repository.transact_create_project(
-                    str(uuid.uuid4()),
-                    project.id,
-                    project.name,
-                    project.directory_path,
-                    {
-                        "scenes": project.scenes,
-                        "characters": project.characters,
-                        "props": project.props,
-                        "status": project.status.value,
-                        "project_code": project.project_code,
-                        "script_path": project.script_path,
-                        "storyboard_path": project.storyboard_path,
-                    },
-                )
-            else:
-                from workers import core
-
-                worker = core.FossaWorker(
-                    core.LFRoles.DB_ACCESS,
-                    ref.get_worker_network_base_path(),
-                    ref.selected_who,
-                    ref.database,
-                )
-                try:
-                    worker.SyncProject(project)
-                finally:
-                    worker.Destroy()
+            repository.transact_create_project(
+                str(uuid.uuid4()),
+                project.id,
+                project.name,
+                project.directory_path,
+                {
+                    "scenes": project.scenes,
+                    "characters": project.characters,
+                    "props": project.props,
+                    "status": project.status.value,
+                    "project_code": project.project_code,
+                    "script_path": project.script_path,
+                    "storyboard_path": project.storyboard_path,
+                },
+            )
         except (OSError, ValueError, RuntimeError, ConnectionError) as error:
             error_message = str(error)
             if created_directory:
@@ -523,10 +505,4 @@ class CreatorsProjects:
             return
 
         dialog.destroy()
-        refresh = getattr(ref, "refresh_git_state", None)
-        if refresh is not None:
-            refresh()
-        else:
-            from methods.Helpers import FossaUpdateProjects
-
-            FossaUpdateProjects(ref, schedule=False)
+        ref.refresh_git_state()

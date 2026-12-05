@@ -59,9 +59,7 @@ class ProjectStructureEditor:
                 f"{label} must be located under the configured Network Folder."
             )
         if path.suffix.casefold() not in ProjectStructure.PROJECT_FILE_EXTENSIONS:
-            extensions = ", ".join(
-                sorted(ProjectStructure.PROJECT_FILE_EXTENSIONS)
-            )
+            extensions = ", ".join(sorted(ProjectStructure.PROJECT_FILE_EXTENSIONS))
             raise ValueError(f"{label} must use one of: {extensions}")
         if not path.is_file():
             raise ValueError(f"{label} file does not exist: {path}")
@@ -83,10 +81,7 @@ class ProjectStructureEditor:
                 default_status=self.project.status.value,
                 default_project_code=self.project.project_code,
             )
-        if (
-            cached is not None
-            and cached.get("base_structure", canonical) != canonical
-        ):
+        if cached is not None and cached.get("base_structure", canonical) != canonical:
             try:
                 self.ref.clear_project_structure_draft(self.project.id)
             except (OSError, ValueError) as error:
@@ -191,9 +186,7 @@ class ProjectStructureEditor:
         shared_files_frame.pack(fill="x", padx=12, pady=(8, 0))
         shared_files_frame.columnconfigure(1, weight=1)
         self.script_path_var = tk.StringVar(value=self.draft["script_path"])
-        self.storyboard_path_var = tk.StringVar(
-            value=self.draft["storyboard_path"]
-        )
+        self.storyboard_path_var = tk.StringVar(value=self.draft["storyboard_path"])
         for row, (label, field, variable) in enumerate(
             (
                 ("Script", "script_path", self.script_path_var),
@@ -296,9 +289,7 @@ class ProjectStructureEditor:
             self._on_level_selected,
         )
         self._refresh_lists(
-            scene_name=self.draft["scenes"][0]["name"]
-            if self.draft["scenes"]
-            else None
+            scene_name=self.draft["scenes"][0]["name"] if self.draft["scenes"] else None
         )
 
         footer = ttk.Frame(self.dialog)
@@ -336,7 +327,9 @@ class ProjectStructureEditor:
         CreatorsProjectDetails.show_project_details(self.ref)
 
     @staticmethod
-    def _add_controls(parent, add_command, bulk_command, rename_command, remove_command):
+    def _add_controls(
+        parent, add_command, bulk_command, rename_command, remove_command
+    ):
         controls = ttk.Frame(parent)
         controls.pack(fill="x", padx=5, pady=(0, 5))
         for label, command in (
@@ -407,9 +400,7 @@ class ProjectStructureEditor:
         try:
             root = Path(network_root).expanduser().resolve()
             if not root.is_dir():
-                raise ValueError(
-                    f"Configured Network Folder is unavailable: {root}"
-                )
+                raise ValueError(f"Configured Network Folder is unavailable: {root}")
         except (OSError, RuntimeError, ValueError) as error:
             messagebox.showerror(
                 "Could not choose shared project file",
@@ -444,8 +435,7 @@ class ProjectStructureEditor:
             )
             return
         variable = (
-            self.script_path_var if field == "script_path"
-            else self.storyboard_path_var
+            self.script_path_var if field == "script_path" else self.storyboard_path_var
         )
         variable.set(filepath)
         self._update_project_file_draft()
@@ -619,35 +609,10 @@ class ProjectStructureEditor:
     @staticmethod
     def request_approval(ref, project, proposed, base_structure, parent):
         repository = getattr(ref, "git_repository", None)
-        if repository is not None:
-            request_id = str(uuid.uuid4())
-            try:
-                repository.transact_submit_project_change(
-                    request_id,
-                    project.id,
-                    request_id,
-                    ref.selected_who,
-                    base_structure,
-                    proposed,
-                )
-            except (OSError, RuntimeError, TypeError, ValueError) as error:
-                messagebox.showerror(
-                    "Could not request approval",
-                    str(error),
-                    parent=parent,
-                )
-                return False
-            ref.project_structure_status_label.configure(
-                text="Your project changes are awaiting approval (0/2 approvals)"
-            )
-            ref.project_structure_button.configure(state="disabled")
-            ref.refresh_git_state()
-            return True
-
-        if not ref.selected_who or not ref.database_connected or ref.database is None:
+        if repository is None:
             messagebox.showerror(
-                "Database unavailable",
-                "A selected Who Am I and a database connection are required.",
+                "Git repository unavailable",
+                "Connect to the Git metadata repository before requesting approval.",
                 parent=parent,
             )
             return False
@@ -661,24 +626,14 @@ class ProjectStructureEditor:
         }
         try:
             ref.save_project_structure_draft(project.id, pending_draft)
-            from workers import core
-
-            worker = core.FossaWorker(
-                core.LFRoles.APPROVAL_NEEDED,
-                project.directory_path,
+            repository.transact_submit_project_change(
+                request_id,
+                project.id,
+                request_id,
                 ref.selected_who,
-                ref.database,
+                base_structure,
+                proposed,
             )
-            try:
-                worker.SubmitProjectStructureChange(
-                    project.id,
-                    ref.selected_who,
-                    request_id,
-                    proposed,
-                    base_structure,
-                )
-            finally:
-                worker.Destroy()
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             try:
                 ref.save_project_structure_draft(
@@ -706,13 +661,7 @@ class ProjectStructureEditor:
             text="Your project changes are awaiting approval (0/2 approvals)"
         )
         ref.project_structure_button.configure(state="disabled")
-        refresh = getattr(ref, "refresh_git_state", None)
-        if refresh is not None:
-            refresh()
-        else:
-            from methods.Helpers import FossaUpdateProjects
-
-            FossaUpdateProjects(ref, schedule=False)
+        ref.refresh_git_state()
         return True
 
     def _submit_for_approval(self):

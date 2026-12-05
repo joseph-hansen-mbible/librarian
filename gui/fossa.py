@@ -18,6 +18,7 @@ from gui.methods.GitFiles import GitFileMethods
 from gui.methods.GitLifecycle import build_git_interface
 from gui.methods.GitState import GitStateMethods
 from gui.methods.GitConfig import GITHUB_DATA_ROOT
+from gui.methods.BlenderActions import _StopAllBlenderSessionMonitors
 from gui.objects.References import References
 from gui.whoami.Who import Who
 
@@ -73,6 +74,8 @@ class FossaApp(
         self._shown_approval_requests = set()
         self._ssot_copy_commands = {}
         self._open_file_commands = {}
+        self._blender_command_processes = {}
+        self._create_file_commands = {}
         self._state = {}
         self.who = Who()
         self.load_selected_who()
@@ -92,13 +95,9 @@ class FossaApp(
         self.geometry("1450x650")
         self.minsize(1200, 550)
         self.blender_file_path_variable = tk.StringVar()
-        self.network_base_path_variable = tk.StringVar(
-            value="/Volumes/KidsExperience"
-        )
+        self.network_base_path_variable = tk.StringVar(value="/Volumes/KidsExperience")
         if repository is not None:
-            git_data_root = (
-                remote_url if self.test_harness else GITHUB_DATA_ROOT
-            )
+            git_data_root = remote_url if self.test_harness else GITHUB_DATA_ROOT
         elif self.test_harness:
             git_data_root = remote_url or settings.get("remote_url", "")
         else:
@@ -115,9 +114,11 @@ class FossaApp(
             value="Connected" if repository is not None else "Not connected"
         )
         self.git_status_message_var = tk.StringVar(
-            value="Metadata repository is connected."
-            if repository is not None
-            else "Configure the Git metadata repository in Settings."
+            value=(
+                "Metadata repository is connected."
+                if repository is not None
+                else "Configure the Git metadata repository in Settings."
+            )
         )
         self.command_status_var = tk.StringVar(value="")
         self.update_status_bar = self._update_status_bar
@@ -128,15 +129,12 @@ class FossaApp(
             self.refresh_git_state()
         else:
             self._update_status_bar()
-            if (
-                not self.test_harness
-                and all(
-                    variable.get().strip()
-                    for variable in (
-                        self.git_branch_var,
-                        self.git_artist_name_var,
-                        self.git_artist_email_var,
-                    )
+            if not self.test_harness and all(
+                variable.get().strip()
+                for variable in (
+                    self.git_branch_var,
+                    self.git_artist_name_var,
+                    self.git_artist_email_var,
                 )
             ):
                 self.after_idle(self._connect)
@@ -144,6 +142,7 @@ class FossaApp(
         self._schedule_refresh()
 
     def _close(self):
+        _StopAllBlenderSessionMonitors()
         for timer in (
             getattr(self, "_refresh_timer", None),
             getattr(self, "_bridge_timer", None),

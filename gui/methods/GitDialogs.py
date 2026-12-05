@@ -30,10 +30,7 @@ class GitDialogMethods:
     def file_checkout_status(owners, artist):
         if not owners:
             return "Checked in"
-        displayed_owners = [
-            "you" if owner == artist else owner
-            for owner in owners
-        ]
+        displayed_owners = ["you" if owner == artist else owner for owner in owners]
         return f"Checked out by {', '.join(displayed_owners)}"
 
     @staticmethod
@@ -90,11 +87,11 @@ class GitDialogMethods:
             for filepath, metadata in files.items():
                 if not isinstance(filepath, str) or not isinstance(metadata, dict):
                     continue
-                if not metadata.get("unlock_requested"):
+                if not metadata.get("ssot_promotion_requested"):
                     continue
-                requester = metadata.get("unlock_requested_by", "Unknown")
-                approvals = metadata.get("unlock_approval_names", [])
-                rejections = metadata.get("unlock_rejection_names", [])
+                requester = metadata.get("ssot_promotion_requested_by", "Unknown")
+                approvals = metadata.get("ssot_promotion_approval_names", [])
+                rejections = metadata.get("ssot_promotion_rejection_names", [])
                 approvals = (
                     [name for name in approvals if isinstance(name, str)]
                     if isinstance(approvals, list)
@@ -105,11 +102,7 @@ class GitDialogMethods:
                     if isinstance(rejections, list)
                     else []
                 )
-                if (
-                    requester == artist
-                    or artist in approvals
-                    or artist in rejections
-                ):
+                if requester == artist or artist in approvals or artist in rejections:
                     continue
                 checklist = metadata.get("checklist", {})
                 if not isinstance(checklist, dict):
@@ -342,18 +335,12 @@ class GitDialogMethods:
         if not is_project:
             files = self._state.get("files", {})
             file_metadata = (
-                files.get(item["filepath"], {})
-                if isinstance(files, dict)
-                else {}
+                files.get(item["filepath"], {}) if isinstance(files, dict) else {}
             )
             ttk.Button(
                 buttons,
                 text="Open File",
-                state=(
-                    "disabled"
-                    if item.get("checkout_owners")
-                    else "normal"
-                ),
+                state=("disabled" if item.get("checkout_owners") else "normal"),
                 command=lambda: self._checkout_and_launch(
                     item["filepath"],
                     file_metadata,
@@ -408,13 +395,13 @@ class GitDialogMethods:
                     )
                 result = None
             elif approved:
-                result = self.repository.transact_approve_ssot_unlock(
+                result = self.repository.transact_approve_ssot_promotion(
                     uuid4().hex,
                     item["filepath"],
                     self.selected_who,
                 )
             else:
-                self.repository.transact_reject_ssot_unlock(
+                self.repository.transact_reject_ssot_promotion(
                     uuid4().hex,
                     item["filepath"],
                     self.selected_who,
@@ -464,13 +451,17 @@ class GitDialogMethods:
             )
             return
         artists = self._state.get("artists", {})
-        rows = [
-            (str(artist), data.get("current_file"))
-            for artist, data in artists.items()
-            if isinstance(data, dict)
-            and isinstance(data.get("current_file"), str)
-            and data.get("current_file")
-        ] if isinstance(artists, dict) else []
+        rows = (
+            [
+                (str(artist), data.get("current_file"))
+                for artist, data in artists.items()
+                if isinstance(data, dict)
+                and isinstance(data.get("current_file"), str)
+                and data.get("current_file")
+            ]
+            if isinstance(artists, dict)
+            else []
+        )
         if not rows:
             return self._show_text_popup(
                 "Fix Crashed Checkouts",
@@ -595,7 +586,7 @@ class GitDialogMethods:
             for filepath, metadata in files.items():
                 if not isinstance(metadata, dict):
                     continue
-                history = metadata.get("ssot_unlock_history", [])
+                history = metadata.get("ssot_promotion_history", [])
                 if not isinstance(history, list):
                     continue
                 for request in history:

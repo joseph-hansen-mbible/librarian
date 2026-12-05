@@ -47,9 +47,7 @@ def build_git_interface(ref):
     ref.all_files_tab.ref = ref
 
     ref.file_lists_frame = Creators.create_file_lists_frame(ref.main_tab)
-    ref.recent_files_frame = Creators.create_recent_files_frame(
-        ref.file_lists_frame
-    )
+    ref.recent_files_frame = Creators.create_recent_files_frame(ref.file_lists_frame)
     ref.main_content_left_frame = Creators.create_main_content_left_frame(
         ref.file_lists_frame
     )
@@ -78,9 +76,7 @@ def build_git_interface(ref):
     )
 
     ref.locks_frame = Creators.create_locks_frame(ref.all_files_tab)
-    ref.locks_details_frame = Creators.create_locks_details_frame(
-        ref.all_files_tab
-    )
+    ref.locks_details_frame = Creators.create_locks_details_frame(ref.all_files_tab)
     Creators.create_locks_treeview(ref)
     Creators.create_locks_details_buttons(ref)
     ref.locks_treeview.bind("<<TreeviewSelect>>", ref._all_file_selected)
@@ -92,8 +88,8 @@ def build_git_interface(ref):
         command=ref._show_selected_file_metadata,
         state="disabled",
     )
-    ref.request_unlock_ssot_button.configure(
-        command=ref._request_unlock,
+    ref.ssot_promotion_button.configure(
+        command=ref._request_ssot_promotion,
         state="disabled",
     )
     CreatorsSettings.create_settings_other_frame(ref)

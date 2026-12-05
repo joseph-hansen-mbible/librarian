@@ -31,9 +31,7 @@ class CreatorsProjectDetails:
         )
         selected_structure_items = (
             {
-                listbox: [
-                    listbox.get(index) for index in listbox.curselection()
-                ]
+                listbox: [listbox.get(index) for index in listbox.curselection()]
                 for listbox in structure_listboxes
             }
             if preserve_structure_selection
@@ -130,8 +128,7 @@ class CreatorsProjectDetails:
 
         stale_draft = (
             draft is not None
-            and draft.get("base_structure", canonical_structure)
-            != canonical_structure
+            and draft.get("base_structure", canonical_structure) != canonical_structure
         )
         ref.project_structure_button.pack_forget()
         ref.project_structure_discard_button.pack_forget()
@@ -201,11 +198,7 @@ class CreatorsProjectDetails:
                 state="disabled" if draft is not None else "readonly"
             )
             ref.project_structure_status_label.configure(
-                text=(
-                    "Unsubmitted draft saved locally"
-                    if draft is not None
-                    else ""
-                )
+                text=("Unsubmitted draft saved locally" if draft is not None else "")
             )
             CreatorsProjectDetails._show_project_structure_action(
                 ref,
@@ -265,34 +258,14 @@ class CreatorsProjectDetails:
                 return
             try:
                 repository = getattr(ref, "git_repository", None)
-                if repository is not None:
-                    repository.transact_withdraw_project_change(
-                        str(uuid.uuid4()),
-                        project.id,
-                        str(pending_change.get("request_id", pending_change.get("id", ""))),
-                        ref.selected_who,
-                    )
-                else:
-                    if not ref.database_connected or ref.database is None:
-                        raise RuntimeError(
-                            "A database connection is required to withdraw a pending project change."
-                        )
-                    from workers import core
-
-                    worker = core.FossaWorker(
-                        core.LFRoles.APPROVAL_NEEDED,
-                        project.directory_path,
-                        ref.selected_who,
-                        ref.database,
-                    )
-                    try:
-                        worker.WithdrawProjectStructureChange(
-                            project.id,
-                            pending_change["id"],
-                            ref.selected_who,
-                        )
-                    finally:
-                        worker.Destroy()
+                if repository is None:
+                    raise RuntimeError("The Git metadata repository is not connected.")
+                repository.transact_withdraw_project_change(
+                    str(uuid.uuid4()),
+                    project.id,
+                    str(pending_change.get("request_id", pending_change.get("id", ""))),
+                    ref.selected_who,
+                )
             except (OSError, RuntimeError, TypeError, ValueError) as error:
                 messagebox.showerror(
                     "Could not withdraw project changes",
@@ -309,22 +282,10 @@ class CreatorsProjectDetails:
                 parent=ref.projects_tab,
             )
             if pending_change is not None:
-                refresh = getattr(ref, "refresh_git_state", None)
-                if refresh is not None:
-                    refresh()
-                else:
-                    from methods.Helpers import FossaUpdateProjects
-
-                    FossaUpdateProjects(ref, schedule=False)
+                ref.refresh_git_state()
             return
         if pending_change is not None:
-            refresh = getattr(ref, "refresh_git_state", None)
-            if refresh is not None:
-                refresh()
-            else:
-                from methods.Helpers import FossaUpdateProjects
-
-                FossaUpdateProjects(ref, schedule=False)
+            ref.refresh_git_state()
         else:
             CreatorsProjectDetails.show_project_details(ref)
 

@@ -20,18 +20,22 @@ from methods.Creators import CreatorsMaintab as Creators
 from methods.CreatorsSettings import CreatorsSettings
 from methods.CreatorsProjects import CreatorsProjects
 from objects.References import References
-from db import fossadb
-from workers import core
-from workers.blender_session import (
-    BlenderSessionMonitor,
-    BlenderSessionCachePath,
-    StartBlenderSessionMonitor,
-)
 
 CLOSE_APPLICATION_TIMEOUT_MS = 1_000
 CLOSE_APPLICATION_POLL_MS = 50
 
+
 def FossaStatusBar(ref, schedule):
+    refresh_git_state = getattr(ref, "refresh_git_state", None)
+    if callable(refresh_git_state):
+        refresh_git_state(show_errors=False)
+        if schedule and not getattr(ref, "_close_application_started", False):
+            ref.status_bar_timer = ref.main_window.after(
+                5_000,
+                lambda: FossaStatusBar(ref, schedule=True),
+            )
+        return
+
     network_base_path = ref.network_base_path_variable.get().strip()
     if not network_base_path:
         ref.database = None
@@ -43,8 +47,10 @@ def FossaStatusBar(ref, schedule):
             ref.database = None
             if network_base_path.is_dir():
                 try:
+                    from db import fossadb
+
                     ref.database = fossadb.FossaDB(network_base_path)
-                except (OSError, ValueError):
+                except (ImportError, OSError, ValueError):
                     ref.database = None
         ref.database_connected = (
             ref.database.IsConnected() if ref.database is not None else False
@@ -64,7 +70,18 @@ def FossaStatusBar(ref, schedule):
             5_000, lambda: FossaStatusBar(ref, schedule=True)
         )
 
+
 def FossaUpdateMainFileLists(ref, schedule):
+    refresh_git_state = getattr(ref, "refresh_git_state", None)
+    if callable(refresh_git_state):
+        refresh_git_state(show_errors=False)
+        if schedule and not getattr(ref, "_close_application_started", False):
+            ref.main_file_lists_timer = ref.main_window.after(
+                2_000,
+                lambda: FossaUpdateMainFileLists(ref, schedule=True),
+            )
+        return
+
     rows = []
     artist = getattr(ref, "selected_who", None)
     database_snapshot = {}
@@ -74,15 +91,8 @@ def FossaUpdateMainFileLists(ref, schedule):
         and getattr(ref, "database_connected", False)
         and ref.database is not None
     ):
-        database_checker = None
         try:
-            database_checker = core.FossaWorker(
-                core.LFRoles.DB_ACCESS,
-                ref.get_worker_network_base_path(),
-                artist,
-                ref.database,
-            )
-            database_snapshot = database_checker.GetDatabaseSnapshot()
+            database_snapshot = ref.database.GetDatabaseSnapshot()
             for checkout_artist, cache_data in database_snapshot.items():
                 if not isinstance(cache_data, dict):
                     continue
@@ -99,15 +109,12 @@ def FossaUpdateMainFileLists(ref, schedule):
         except (OSError, ValueError):
             rows = []
             database_snapshot = {}
-        finally:
-            if database_checker is not None:
-                database_checker.Destroy()
 
     all_files_rows, recent_files_rows = _BuildBlenderFileListRows(
         ref,
         database_snapshot,
     )
-            
+
     Populators.populate_current_files_table(ref, rows)
     Populators.populate_locks_treeview(ref, all_files_rows)
     Populators.populate_recent_files_treeview(ref, recent_files_rows)
@@ -119,6 +126,7 @@ def FossaUpdateMainFileLists(ref, schedule):
         ref.main_file_lists_timer = ref.main_window.after(
             2_000, lambda: FossaUpdateMainFileLists(ref, schedule=True)
         )
+
 
 def _BuildBlenderFileListRows(ref, database):
     file_index = database.get("__blender_files__", {})
@@ -222,21 +230,19 @@ def _BuildBlenderFileListRows(ref, database):
                     _StringValue(version),
                     _StringValue(metadata.get("action")),
                     _StringValue(metadata.get("status")),
-                    ""
-                    if is_ssot
-                    else f"{checklist_count}/{len(checklist)}",
-                    _StringValue(metadata.get("unlock_approvals", 0))
-                    if is_ssot
-                    else "",
+                    "" if is_ssot else f"{checklist_count}/{len(checklist)}",
+                    (
+                        _StringValue(metadata.get("ssot_promotion_approvals", 0))
+                        if is_ssot
+                        else ""
+                    ),
                 ),
             }
         )
     all_files_rows.sort(
         key=lambda row: tuple(
             str(value).casefold()
-            for value in (
-                row["values"] if isinstance(row, dict) else row
-            )
+            for value in (row["values"] if isinstance(row, dict) else row)
         )
     )
 
@@ -259,9 +265,11 @@ def _BuildBlenderFileListRows(ref, database):
         )
     return all_files_rows, recent_files_rows
 
+
 def _ProjectNameForPath(ref, filepath):
     project = _ProjectForPath(ref, filepath)
     return project.name if project is not None else ""
+
 
 def _ProjectForPath(ref, filepath):
     path = Path(_NormalizeFilePath(filepath))
@@ -275,11 +283,13 @@ def _ProjectForPath(ref, filepath):
             continue
     return max(matching_projects, default=(0, None), key=lambda match: match[0])[1]
 
+
 def _NormalizeFilePath(filepath):
     try:
         return str(Path(filepath).expanduser().resolve())
     except (OSError, RuntimeError, TypeError, ValueError):
         return str(filepath)
+
 
 def _LastOpenedByArtist(metadata, artist):
     opened_by = metadata.get("last_opened_by_artist", {})
@@ -288,10 +298,12 @@ def _LastOpenedByArtist(metadata, artist):
     opened_at = opened_by.get(artist, "")
     return opened_at if isinstance(opened_at, str) else ""
 
+
 def _StringValue(value):
     if isinstance(value, str):
         return value
     return "" if value is None else str(value)
+
 
 def _FormatRecentFileDate(opened_at):
     if not isinstance(opened_at, str) or not opened_at:
@@ -303,6 +315,7 @@ def _FormatRecentFileDate(opened_at):
     if timestamp.tzinfo is not None:
         timestamp = timestamp.astimezone()
     return timestamp.strftime("%Y-%m-%d %H:%M")
+
 
 def FossaUpdateRecentFileOpenButton(ref):
     selection = ref.recent_files_treeview.selection()
@@ -323,9 +336,7 @@ def FossaUpdateRecentFileOpenButton(ref):
     ref.recent_files_notes_text.insert("1.0", notes)
     ref.recent_files_notes_text.configure(state="disabled")
     filepath = getattr(ref, "recent_file_paths", {}).get(item_id)
-    checked_out_by = getattr(
-        ref, "recent_file_checkout_owners", {}
-    ).get(item_id)
+    checked_out_by = getattr(ref, "recent_file_checkout_owners", {}).get(item_id)
     is_available = (
         filepath is not None
         and Path(filepath).is_file()
@@ -338,8 +349,11 @@ def FossaUpdateRecentFileOpenButton(ref):
         state="normal" if is_available else "disabled"
     )
 
+
 def FossaOpenSelectedRecentFile(ref):
-    from gui.methods.BlenderActions import _CheckoutAndOpenBlenderFile
+    open_recent_file = getattr(ref, "_open_selected_recent_file", None)
+    if callable(open_recent_file):
+        return open_recent_file()
 
     selection = ref.recent_files_treeview.selection()
     if not selection:
@@ -352,31 +366,8 @@ def FossaOpenSelectedRecentFile(ref):
     filepath = Path(filepath)
 
     try:
-        if not ref.database_connected or ref.database is None:
-            raise RuntimeError("The database is not connected.")
-        if not getattr(ref, "blender_ready", False):
-            raise RuntimeError("The Blender executable is not configured.")
-        if not filepath.is_file():
-            raise FileNotFoundError(f"Recent Blender file is unavailable: {filepath}")
-        artist = getattr(ref, "selected_who", None)
-        if not artist:
-            raise RuntimeError("Choose an artist before opening a Blender file.")
-
-        metadata = getattr(ref, "recent_file_metadata", {}).get(item_id, {})
-        project = _ProjectForPath(ref, filepath)
-        worker_path = (
-            project.directory_path
-            if project is not None
-            else ref.get_worker_network_base_path()
-        )
-        return _CheckoutAndOpenBlenderFile(
-            ref,
-            artist,
-            filepath,
-            worker_path,
-            metadata,
-        )
-    except Exception as error:
+        raise RuntimeError("The Git-backed recent-file handler is unavailable.")
+    except RuntimeError as error:
         messagebox.showerror(
             "Could not open recent Blender file",
             str(error),
