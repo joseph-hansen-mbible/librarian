@@ -32,6 +32,56 @@ class GitFileMethods:
     )
 
     @staticmethod
+    def discover_deleted_file_paths(state, network_root):
+        if not isinstance(network_root, str) or not network_root.strip():
+            raise ValueError("Configure the network drive before scanning")
+        root = Path(network_root).expanduser().resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Network drive is unavailable: {root}")
+
+        files = state.get("files", {})
+        artists = state.get("artists", {})
+        if not isinstance(files, dict) or not isinstance(artists, dict):
+            raise ValueError("File and artist metadata must be JSON objects")
+        current_paths = {
+            artist_state.get("current_file")
+            for artist_state in artists.values()
+            if isinstance(artist_state, dict)
+            and isinstance(artist_state.get("current_file"), str)
+        }
+        known_paths = set(files)
+        for artist_state in artists.values():
+            if not isinstance(artist_state, dict):
+                continue
+            recent = artist_state.get("recent_files", [])
+            if isinstance(recent, list):
+                known_paths.update(
+                    filepath
+                    for filepath in recent
+                    if isinstance(filepath, str) and filepath
+                )
+            current = artist_state.get("current_file")
+            if isinstance(current, str) and current:
+                known_paths.add(current)
+
+        deleted = []
+        for filepath in known_paths:
+            if (
+                not isinstance(filepath, str)
+                or not filepath
+                or filepath in current_paths
+            ):
+                continue
+            path = Path(filepath).expanduser().resolve()
+            if not path.is_relative_to(root):
+                continue
+            try:
+                path.stat()
+            except FileNotFoundError:
+                deleted.append(filepath)
+        return sorted(deleted, key=str.casefold)
+
+    @staticmethod
     def discover_missing_incrementals(state, network_root):
         if not isinstance(network_root, str) or not network_root.strip():
             raise ValueError("Configure the network drive before scanning")
@@ -107,14 +157,11 @@ class GitFileMethods:
                 if (
                     match is None
                     or match.group("prefix") != group["prefix"]
-                    or match.group("suffix").casefold()
-                    != group["suffix"].casefold()
+                    or match.group("suffix").casefold() != group["suffix"].casefold()
                     or not path.is_file()
                 ):
                     continue
-                actual_versions.append(
-                    (int(match.group("version")), path)
-                )
+                actual_versions.append((int(match.group("version")), path))
             actual_versions.sort(key=lambda item: (item[0], item[1].name.casefold()))
 
             previous_path = None
@@ -147,11 +194,7 @@ class GitFileMethods:
 
     def _all_file_selected(self, _event=None):
         selection = self.locks_treeview.selection()
-        metadata = (
-            self.all_files_metadata.get(selection[0], {})
-            if selection
-            else {}
-        )
+        metadata = self.all_files_metadata.get(selection[0], {}) if selection else {}
         notes = metadata.get("notes", "") if isinstance(metadata, dict) else ""
         self.all_files_notes_text.configure(state="normal")
         self.all_files_notes_text.delete("1.0", tk.END)
@@ -162,11 +205,7 @@ class GitFileMethods:
     def _update_file_buttons(self):
         selection = self.locks_treeview.selection()
         selected = bool(selection)
-        filepath = (
-            self.all_files_paths.get(selection[0])
-            if selected
-            else None
-        )
+        filepath = self.all_files_paths.get(selection[0]) if selected else None
         current_artist_state = self._state.get("artists", {}).get(
             self.selected_who,
             {},
@@ -194,11 +233,7 @@ class GitFileMethods:
         self.view_ssot_checklist_button.configure(
             state="normal" if selected else "disabled"
         )
-        metadata = (
-            self.all_files_metadata.get(selection[0], {})
-            if selected
-            else {}
-        )
+        metadata = self.all_files_metadata.get(selection[0], {}) if selected else {}
         if not isinstance(metadata, dict):
             metadata = {}
         unlock_button_text = "Request SSOT Approval"
@@ -234,8 +269,7 @@ class GitFileMethods:
                 filepath
                 and self.repository
                 and self.selected_who
-                and metadata.get("checked_out_by")
-                in (None, "", self.selected_who)
+                and metadata.get("checked_out_by") in (None, "", self.selected_who)
                 and checklist_complete
                 and str(metadata.get("status", "wip")).casefold() != "ssot"
             ):
@@ -265,9 +299,7 @@ class GitFileMethods:
             return
         artists = self._state.get("artists", {})
         current_artist_state = (
-            artists.get(self.selected_who, {})
-            if isinstance(artists, dict)
-            else {}
+            artists.get(self.selected_who, {}) if isinstance(artists, dict) else {}
         )
         if (
             isinstance(current_artist_state, dict)
@@ -313,7 +345,12 @@ class GitFileMethods:
             if command_id is not None and bridge is not None:
                 try:
                     bridge.fail_queued_blender_command(command_id, error)
-                except (OSError, RuntimeError, sqlite3.Error, ValueError) as bridge_error:
+                except (
+                    OSError,
+                    RuntimeError,
+                    sqlite3.Error,
+                    ValueError,
+                ) as bridge_error:
                     message += (
                         "\nThe Blender command could not be canceled: "
                         f"{bridge_error}"
@@ -418,6 +455,61 @@ class GitFileMethods:
         messagebox.showinfo(
             "Incremental scan complete",
             f"Added {registered} missing Blender version(s) to Fossa.",
+            parent=self.main_window,
+        )
+
+    def _cleanup_deleted_files(self):
+        if self.repository is None:
+            messagebox.showerror(
+                "Git is not connected",
+                "Connect to the Git metadata repository before scanning.",
+                parent=self.main_window,
+            )
+            return
+        network_root = self.network_base_path_variable.get().strip()
+        try:
+            state = self.repository.read()
+            deleted = self.discover_deleted_file_paths(state, network_root)
+        except (GitMetadataError, OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                "Could not scan for deleted files",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        if not deleted:
+            messagebox.showinfo(
+                "No deleted files found",
+                "All tracked Blender files under the configured network drive exist.",
+                parent=self.main_window,
+            )
+            return
+        if not messagebox.askyesno(
+            "Cleanup Deleted Files",
+            (
+                f"Remove metadata and recent-file history for {len(deleted)} "
+                "missing file(s)? This will not delete any files. Active "
+                "checkouts are left unchanged."
+            ),
+            parent=self.main_window,
+        ):
+            return
+        try:
+            removed = self.repository.transact_cleanup_deleted_files(
+                uuid4().hex,
+                deleted,
+            )
+        except (GitMetadataError, OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                "Could not cleanup deleted files",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        self.refresh_git_state(show_errors=False)
+        messagebox.showinfo(
+            "Deleted-file cleanup complete",
+            f"Removed metadata and recent history for {removed} deleted file(s).",
             parent=self.main_window,
         )
 
@@ -626,8 +718,7 @@ class GitFileMethods:
         source = promotion.get("source_filepath")
         target = promotion.get("target_filepath")
         if not all(
-            isinstance(value, str) and value
-            for value in (promotion_id, source, target)
+            isinstance(value, str) and value for value in (promotion_id, source, target)
         ):
             messagebox.showerror(
                 "Invalid SSOT promotion",
@@ -665,8 +756,15 @@ class GitFileMethods:
             if command_id is not None and bridge is not None:
                 try:
                     bridge.fail_queued_blender_command(command_id, error)
-                except (OSError, RuntimeError, sqlite3.Error, ValueError) as bridge_error:
-                    error = RuntimeError(f"{error}; could not cancel command: {bridge_error}")
+                except (
+                    OSError,
+                    RuntimeError,
+                    sqlite3.Error,
+                    ValueError,
+                ) as bridge_error:
+                    error = RuntimeError(
+                        f"{error}; could not cancel command: {bridge_error}"
+                    )
             if command_id is not None:
                 self._ssot_copy_commands.pop(command_id, None)
             messagebox.showerror(
