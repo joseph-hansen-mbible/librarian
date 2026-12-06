@@ -1058,13 +1058,12 @@ class GitMetadataRepository:
                     "Artists and files metadata must be JSON objects"
                 )
             if any(
-                owner != artist
-                and isinstance(artist_state, dict)
+                isinstance(artist_state, dict)
                 and artist_state.get("current_file") == filepath
-                for owner, artist_state in artists.items()
+                for artist_state in artists.values()
             ):
                 raise GitMetadataConflict(
-                    "Another artist currently has this Blender file checked out"
+                    "Check in this Blender file before requesting SSOT approval"
                 )
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):

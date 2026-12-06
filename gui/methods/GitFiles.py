@@ -649,6 +649,21 @@ class GitFileMethods:
                 return
             self._show_ssot_promotion_review(filepath, metadata)
             return
+
+        artists = self._state.get("artists", {})
+        artist_state = (
+            artists.get(self.selected_who, {}) if isinstance(artists, dict) else {}
+        )
+        if (
+            isinstance(artist_state, dict)
+            and artist_state.get("current_file") == filepath
+        ):
+            self._show_ssot_checkout_warning(filepath)
+            return
+
+        self._submit_ssot_promotion_request(filepath)
+
+    def _submit_ssot_promotion_request(self, filepath):
         try:
             self.repository.transact_request_ssot_promotion(
                 uuid4().hex,
@@ -668,6 +683,54 @@ class GitFileMethods:
             "Two distinct approvals are required. The WIP file remains unchanged.",
             parent=self.main_window,
         )
+
+    def _show_ssot_checkout_warning(self, filepath):
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Check In Before SSOT Request")
+        popup.transient(self.main_window)
+        popup.resizable(False, False)
+        body = ttk.Frame(popup, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                f"You have {Path(filepath).name} checked out. Check in the WIP "
+                "file before requesting SSOT approval."
+            ),
+            wraplength=380,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 14))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        ttk.Button(
+            buttons,
+            text="Check In and Request SSOT",
+            command=lambda: self._checkin_and_request_ssot(filepath, popup),
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="Cancel",
+            command=popup.destroy,
+        ).pack(side="right", padx=(0, 6))
+        popup.protocol("WM_DELETE_WINDOW", popup.destroy)
+
+    def _checkin_and_request_ssot(self, filepath, popup):
+        try:
+            self.repository.transact_checkin(
+                uuid4().hex,
+                self.selected_who,
+                filepath,
+            )
+        except (GitMetadataError, OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not check in WIP file",
+                str(error),
+                parent=popup,
+            )
+            return False
+        popup.destroy()
+        self._submit_ssot_promotion_request(filepath)
+        return True
 
     def _show_ssot_promotion_review(self, filepath, metadata):
         approvals = metadata.get("ssot_promotion_approval_names", [])
