@@ -219,6 +219,10 @@ class GitFileMethods:
             for request in getattr(self, "_open_file_commands", {}).values()
         )
         blender_path = self.blender_file_path_variable.get().strip()
+        metadata = self.all_files_metadata.get(selection[0], {}) if selected else {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        is_ssot = str(metadata.get("status", "")).casefold() == "ssot"
         self.open_file_button.configure(
             state=(
                 "normal"
@@ -227,37 +231,46 @@ class GitFileMethods:
                 and blender_path
                 and not already_open
                 and not opening
+                and not is_ssot
                 else "disabled"
             )
         )
+        if is_ssot:
+            self.open_file_button.pack_forget()
+        elif not self.open_file_button.winfo_manager():
+            self.open_file_button.pack(side="bottom", pady=5, fill="x")
         self.view_ssot_checklist_button.configure(
             state="normal" if selected else "disabled"
         )
-        metadata = self.all_files_metadata.get(selection[0], {}) if selected else {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-        unlock_button_text = "Request SSOT Approval"
-        unlock_button_state = "disabled"
+        promotion_button_text = "Request SSOT Approval"
+        promotion_button_state = "disabled"
         promotion = metadata.get("ssot_promotion_pending")
         if isinstance(promotion, dict):
             if promotion.get("approved_by") == self.selected_who:
-                unlock_button_text = "Create SSOT Copy"
-                unlock_button_state = "normal" if blender_path else "disabled"
+                promotion_button_text = "Create SSOT Copy"
+                promotion_button_state = "normal" if blender_path else "disabled"
             else:
-                unlock_button_text = "SSOT Copy Pending"
-        elif metadata.get("unlock_requested"):
-            unlock_button_text = "Review SSOT Request"
-            approvals = metadata.get("unlock_approval_names", [])
-            rejections = metadata.get("unlock_rejection_names", [])
+                promotion_button_text = "SSOT Copy Pending"
+        elif metadata.get("ssot_promotion_requested"):
+            requester = metadata.get("ssot_promotion_requested_by")
+            approvals = metadata.get("ssot_promotion_approval_names", [])
+            rejections = metadata.get("ssot_promotion_rejection_names", [])
+            if self.selected_who and self.selected_who == requester:
+                promotion_button_text = "Withdraw SSOT Request"
+                promotion_button_state = "normal"
+            else:
+                promotion_button_text = "Review SSOT Request"
             if (
                 self.selected_who
-                and self.selected_who != metadata.get("unlock_requested_by")
-                and isinstance(approvals, list)
-                and isinstance(rejections, list)
-                and self.selected_who not in approvals
-                and self.selected_who not in rejections
+                and self.selected_who != requester
+                and (
+                    isinstance(approvals, list)
+                    and isinstance(rejections, list)
+                    and self.selected_who not in approvals
+                    and self.selected_who not in rejections
+                )
             ):
-                unlock_button_state = "normal"
+                promotion_button_state = "normal"
         else:
             checklist = metadata.get("checklist", {})
             checklist_complete = (
@@ -272,11 +285,12 @@ class GitFileMethods:
                 and metadata.get("checked_out_by") in (None, "", self.selected_who)
                 and checklist_complete
                 and str(metadata.get("status", "wip")).casefold() != "ssot"
+                and not metadata.get("ssot_promotion_ready")
             ):
-                unlock_button_state = "normal"
-        self.request_unlock_ssot_button.configure(
-            text=unlock_button_text,
-            state=unlock_button_state,
+                promotion_button_state = "normal"
+        self.ssot_promotion_button.configure(
+            text=promotion_button_text,
+            state=promotion_button_state,
         )
 
     def _checkout_and_launch(self, filepath, metadata=None):
@@ -316,11 +330,14 @@ class GitFileMethods:
         bridge = None
         command_id = None
         try:
+            initial_metadata = infer_file_metadata(filepath)
+            if isinstance(metadata, dict):
+                initial_metadata.update(metadata)
             self.repository.transact_checkout(
                 request_id,
                 self.selected_who,
                 filepath,
-                initial_metadata=infer_file_metadata(filepath),
+                initial_metadata=initial_metadata,
             )
             reserved = True
             bridge = self._ensure_local_bridge()
@@ -559,13 +576,13 @@ class GitFileMethods:
             value = metadata.get(key)
             if value is not None and str(value).strip():
                 ttk.Label(body, text=f"{label}: {value}").pack(anchor="w")
-        approvals = metadata.get("unlock_approval_names", [])
+        approvals = metadata.get("ssot_promotion_approval_names", [])
         if not isinstance(approvals, list):
             approvals = []
         approvals = [name for name in approvals if isinstance(name, str)]
         if (
-            metadata.get("unlock_requested")
-            or metadata.get("unlock_ssot_ready")
+            metadata.get("ssot_promotion_requested")
+            or metadata.get("ssot_promotion_ready")
             or str(metadata.get("status", "")).casefold() == "ssot"
         ):
             ttk.Label(
@@ -584,7 +601,7 @@ class GitFileMethods:
         notes.insert("1.0", str(metadata.get("notes", "")))
         notes.configure(state="disabled")
 
-    def _request_unlock(self):
+    def _request_ssot_promotion(self):
         selection = self.locks_treeview.selection()
         if not selection:
             return
@@ -592,7 +609,7 @@ class GitFileMethods:
         metadata = self.all_files_metadata.get(selection[0], {})
         if not filepath or self.repository is None or not self.selected_who:
             messagebox.showerror(
-                "SSOT transition unavailable",
+                "SSOT promotion unavailable",
                 "Select a file and connect to Git with an artist identity.",
                 parent=self.main_window,
             )
@@ -602,11 +619,53 @@ class GitFileMethods:
             if promotion.get("approved_by") == self.selected_who:
                 self._start_ssot_copy(promotion)
             return
-        if metadata.get("unlock_requested"):
-            self._show_ssot_unlock_review(filepath, metadata)
+        if metadata.get("ssot_promotion_requested"):
+            if metadata.get("ssot_promotion_requested_by") == self.selected_who:
+                if not messagebox.askyesno(
+                    "Withdraw SSOT Request",
+                    "Withdraw your pending SSOT request?",
+                    parent=self.main_window,
+                ):
+                    return
+                try:
+                    self.repository.transact_withdraw_ssot_promotion(
+                        uuid4().hex,
+                        self.selected_who,
+                        filepath,
+                    )
+                except (GitMetadataError, OSError, ValueError) as error:
+                    messagebox.showerror(
+                        "Could not withdraw SSOT request",
+                        str(error),
+                        parent=self.main_window,
+                    )
+                    return
+                self.refresh_git_state(show_errors=False)
+                messagebox.showinfo(
+                    "SSOT request withdrawn",
+                    "Your SSOT request was withdrawn. The file remains unchanged.",
+                    parent=self.main_window,
+                )
+                return
+            self._show_ssot_promotion_review(filepath, metadata)
             return
+
+        artists = self._state.get("artists", {})
+        artist_state = (
+            artists.get(self.selected_who, {}) if isinstance(artists, dict) else {}
+        )
+        if (
+            isinstance(artist_state, dict)
+            and artist_state.get("current_file") == filepath
+        ):
+            self._show_ssot_checkout_warning(filepath)
+            return
+
+        self._submit_ssot_promotion_request(filepath)
+
+    def _submit_ssot_promotion_request(self, filepath):
         try:
-            self.repository.transact_request_ssot_unlock(
+            self.repository.transact_request_ssot_promotion(
                 uuid4().hex,
                 self.selected_who,
                 filepath,
@@ -625,9 +684,57 @@ class GitFileMethods:
             parent=self.main_window,
         )
 
-    def _show_ssot_unlock_review(self, filepath, metadata):
-        approvals = metadata.get("unlock_approval_names", [])
-        rejections = metadata.get("unlock_rejection_names", [])
+    def _show_ssot_checkout_warning(self, filepath):
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Check In Before SSOT Request")
+        popup.transient(self.main_window)
+        popup.resizable(False, False)
+        body = ttk.Frame(popup, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                f"You have {Path(filepath).name} checked out. Check in the WIP "
+                "file before requesting SSOT approval."
+            ),
+            wraplength=380,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 14))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        ttk.Button(
+            buttons,
+            text="Check In and Request SSOT",
+            command=lambda: self._checkin_and_request_ssot(filepath, popup),
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="Cancel",
+            command=popup.destroy,
+        ).pack(side="right", padx=(0, 6))
+        popup.protocol("WM_DELETE_WINDOW", popup.destroy)
+
+    def _checkin_and_request_ssot(self, filepath, popup):
+        try:
+            self.repository.transact_checkin(
+                uuid4().hex,
+                self.selected_who,
+                filepath,
+            )
+        except (GitMetadataError, OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not check in WIP file",
+                str(error),
+                parent=popup,
+            )
+            return False
+        popup.destroy()
+        self._submit_ssot_promotion_request(filepath)
+        return True
+
+    def _show_ssot_promotion_review(self, filepath, metadata):
+        approvals = metadata.get("ssot_promotion_approval_names", [])
+        rejections = metadata.get("ssot_promotion_rejection_names", [])
         if not isinstance(approvals, list):
             approvals = []
         if not isinstance(rejections, list):
@@ -635,7 +742,7 @@ class GitFileMethods:
         approvals = [name for name in approvals if isinstance(name, str)]
         rejections = [name for name in rejections if isinstance(name, str)]
         popup = tk.Toplevel(self.main_window)
-        popup.title("SSOT Unlock Approval")
+        popup.title("SSOT Promotion Approval")
         popup.transient(self.main_window)
         popup.geometry("560x260")
         body = ttk.Frame(popup, padding=12)
@@ -644,8 +751,8 @@ class GitFileMethods:
         ttk.Label(
             body,
             text=(
-                f"Requested by {metadata.get('unlock_requested_by', 'unknown')} "
-                f"at {metadata.get('unlock_requested_at', 'unknown')}"
+                f"Requested by {metadata.get('ssot_promotion_requested_by', 'unknown')} "
+                f"at {metadata.get('ssot_promotion_requested_at', 'unknown')}"
             ),
         ).pack(anchor="w", pady=(8, 0))
         ttk.Label(
@@ -660,13 +767,13 @@ class GitFileMethods:
         def decide(approved):
             try:
                 if approved:
-                    result = self.repository.transact_approve_ssot_unlock(
+                    result = self.repository.transact_approve_ssot_promotion(
                         uuid4().hex,
                         filepath,
                         self.selected_who,
                     )
                 else:
-                    self.repository.transact_reject_ssot_unlock(
+                    self.repository.transact_reject_ssot_promotion(
                         uuid4().hex,
                         filepath,
                         self.selected_who,

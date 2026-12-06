@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class References:
     DEFAULT_PENDING_APPROVAL_TIME = "08:00"
-    FOSSA_VERSION = 241 # incremented between releases because #12 changes the git metadata
+    FOSSA_VERSION = 243
 
     # basically a global manager
     def __init__(self):

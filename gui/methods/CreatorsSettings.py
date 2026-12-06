@@ -89,13 +89,15 @@ class CreatorsSettings:
         ref.who_frame.destroy()
         ref.main_window.deiconify()
         ref.settings_window.withdraw()
-        from methods.Helpers import (
-            FossaCheckProjectApprovals,
-            FossaUpdateMainFileLists,
-        )
+        refresh_git_state = getattr(ref, "refresh_git_state", None)
+        if callable(refresh_git_state):
+            refresh_git_state()
+        else:
+            from gui.methods.MainLists import FossaUpdateMainFileLists
+            from gui.methods.ProjectActions import FossaCheckProjectApprovals
 
-        FossaUpdateMainFileLists(ref, schedule=False)
-        FossaCheckProjectApprovals(ref, schedule=False)
+            FossaUpdateMainFileLists(ref, schedule=False)
+            FossaCheckProjectApprovals(ref, schedule=False)
 
     @staticmethod
     def create_settings_other_frame(ref):
