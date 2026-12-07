@@ -1,4 +1,7 @@
 from copy import deepcopy
+import os
+import subprocess
+import sys
 import tkinter as tk
 from tkinter import messagebox
 import uuid
@@ -28,15 +31,14 @@ class CreatorsProjectDetails:
         )
         selected_structure_items = (
             {
-                listbox: [
-                    listbox.get(index) for index in listbox.curselection()
-                ]
+                listbox: [listbox.get(index) for index in listbox.curselection()]
                 for listbox in structure_listboxes
             }
             if preserve_structure_selection
             else {}
         )
         ref.selected_project = project
+        ref.project_report_button.configure(state="normal")
         ref.command_project_var.set(project.name)
         ref.project_details_label.configure(text=project.name)
         ref.project_status_var.set(project.status.value)
@@ -45,6 +47,12 @@ class CreatorsProjectDetails:
         )
         ref.project_details_directory_path.configure(text=project.directory_path)
         ref.project_status_menu.configure(state="readonly")
+        ref.project_script_button.configure(
+            state="normal" if project.script_path else "disabled"
+        )
+        ref.project_storyboard_button.configure(
+            state="normal" if project.storyboard_path else "disabled"
+        )
         for listbox in structure_listboxes:
             listbox.delete(0, tk.END)
         for character in project.characters:
@@ -92,6 +100,8 @@ class CreatorsProjectDetails:
             "props": project.props,
             "status": project.status.value,
             "project_code": project.project_code,
+            "script_path": project.script_path,
+            "storyboard_path": project.storyboard_path,
         }
         try:
             draft = ref.get_project_structure_draft(project.id)
@@ -118,8 +128,7 @@ class CreatorsProjectDetails:
 
         stale_draft = (
             draft is not None
-            and draft.get("base_structure", canonical_structure)
-            != canonical_structure
+            and draft.get("base_structure", canonical_structure) != canonical_structure
         )
         ref.project_structure_button.pack_forget()
         ref.project_structure_discard_button.pack_forget()
@@ -189,11 +198,7 @@ class CreatorsProjectDetails:
                 state="disabled" if draft is not None else "readonly"
             )
             ref.project_structure_status_label.configure(
-                text=(
-                    "Unsubmitted draft saved locally"
-                    if draft is not None
-                    else ""
-                )
+                text=("Unsubmitted draft saved locally" if draft is not None else "")
             )
             CreatorsProjectDetails._show_project_structure_action(
                 ref,
@@ -204,6 +209,37 @@ class CreatorsProjectDetails:
     def _show_project_structure_action(ref, button):
         button.configure(state="normal")
         button.pack(side="left", fill="x", expand=True)
+
+    @staticmethod
+    def open_project_file(ref, field):
+        project = getattr(ref, "selected_project", None)
+        if project is None:
+            return
+        file_fields = {
+            "script_path": ("Script", project.script_path),
+            "storyboard_path": ("Storyboard", project.storyboard_path),
+        }
+        if field not in file_fields:
+            raise ValueError(f"Unknown project file field: {field!r}")
+        label, filepath = file_fields[field]
+        try:
+            path = ProjectStructureEditor.validate_shared_file_path(
+                filepath,
+                ref.network_base_path_variable.get(),
+                label,
+            )
+            if sys.platform == "win32":
+                os.startfile(str(path))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except (OSError, RuntimeError, ValueError) as error:
+            messagebox.showerror(
+                f"Could not open {label.lower()}",
+                str(error),
+                parent=ref.projects_tab,
+            )
 
     @staticmethod
     def discard_project_structure_draft(ref):
@@ -222,34 +258,14 @@ class CreatorsProjectDetails:
                 return
             try:
                 repository = getattr(ref, "git_repository", None)
-                if repository is not None:
-                    repository.transact_withdraw_project_change(
-                        str(uuid.uuid4()),
-                        project.id,
-                        str(pending_change.get("request_id", pending_change.get("id", ""))),
-                        ref.selected_who,
-                    )
-                else:
-                    if not ref.database_connected or ref.database is None:
-                        raise RuntimeError(
-                            "A database connection is required to withdraw a pending project change."
-                        )
-                    from workers import core
-
-                    worker = core.FossaWorker(
-                        core.LFRoles.APPROVAL_NEEDED,
-                        project.directory_path,
-                        ref.selected_who,
-                        ref.database,
-                    )
-                    try:
-                        worker.WithdrawProjectStructureChange(
-                            project.id,
-                            pending_change["id"],
-                            ref.selected_who,
-                        )
-                    finally:
-                        worker.Destroy()
+                if repository is None:
+                    raise RuntimeError("The Git metadata repository is not connected.")
+                repository.transact_withdraw_project_change(
+                    str(uuid.uuid4()),
+                    project.id,
+                    str(pending_change.get("request_id", pending_change.get("id", ""))),
+                    ref.selected_who,
+                )
             except (OSError, RuntimeError, TypeError, ValueError) as error:
                 messagebox.showerror(
                     "Could not withdraw project changes",
@@ -266,22 +282,10 @@ class CreatorsProjectDetails:
                 parent=ref.projects_tab,
             )
             if pending_change is not None:
-                refresh = getattr(ref, "refresh_git_state", None)
-                if refresh is not None:
-                    refresh()
-                else:
-                    from methods.Helpers import FossaUpdateProjects
-
-                    FossaUpdateProjects(ref, schedule=False)
+                ref.refresh_git_state()
             return
         if pending_change is not None:
-            refresh = getattr(ref, "refresh_git_state", None)
-            if refresh is not None:
-                refresh()
-            else:
-                from methods.Helpers import FossaUpdateProjects
-
-                FossaUpdateProjects(ref, schedule=False)
+            ref.refresh_git_state()
         else:
             CreatorsProjectDetails.show_project_details(ref)
 
@@ -312,6 +316,8 @@ class CreatorsProjectDetails:
             "props": list(project.props),
             "status": current_status,
             "project_code": project.project_code,
+            "script_path": project.script_path,
+            "storyboard_path": project.storyboard_path,
         }
         proposed = {
             **base_structure,

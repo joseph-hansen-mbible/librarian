@@ -13,7 +13,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from gui.methods import Helpers as _Helpers
 from objects.Project import Project, Status
 from objects.BlenderFile import BlenderFile, BlenderFileStatus
 from whoami import Who
@@ -22,71 +21,20 @@ from methods.Creators import CreatorsMaintab as Creators
 from methods.CreatorsSettings import CreatorsSettings
 from methods.CreatorsProjects import CreatorsProjects
 from objects.References import References
-from db import fossadb
-from workers import core
-from workers.blender_session import (
-    BlenderSessionMonitor,
-    BlenderSessionCachePath,
-    StartBlenderSessionMonitor,
-)
 
 CLOSE_APPLICATION_TIMEOUT_MS = 1_000
 CLOSE_APPLICATION_POLL_MS = 50
 
-def _OpenRecordsPopup(ref):
-    records_path = (
-        ref.database.network_base_path
-        / "fossa"
-        / f"{core.LFRoles.RECORDS.value}.flf"
-    )
 
-    popup = tk.Toplevel(ref.main_window)
-    popup.title("Fossa Records")
-    popup.geometry("900x600")
-    popup.transient(ref.main_window)
+def _refresh_file_lists(ref):
+    refresh_git_state = getattr(ref, "refresh_git_state", None)
+    if callable(refresh_git_state):
+        refresh_git_state(show_errors=False)
+        return
+    from gui.methods.MainLists import FossaUpdateMainFileLists
 
-    text_frame = ttk.Frame(popup)
-    text_frame.pack(fill="both", expand=True, padx=10, pady=10)
+    FossaUpdateMainFileLists(ref, schedule=False)
 
-    text = tk.Text(
-        text_frame,
-        wrap="none",
-        font=ref.status_font,
-    )
-    vertical_scrollbar = ttk.Scrollbar(
-        text_frame,
-        orient="vertical",
-        command=text.yview,
-    )
-    horizontal_scrollbar = ttk.Scrollbar(
-        text_frame,
-        orient="horizontal",
-        command=text.xview,
-    )
-    text.configure(
-        yscrollcommand=vertical_scrollbar.set,
-        xscrollcommand=horizontal_scrollbar.set,
-    )
-
-    text.grid(row=0, column=0, sticky="nsew")
-    vertical_scrollbar.grid(row=0, column=1, sticky="ns")
-    horizontal_scrollbar.grid(row=1, column=0, sticky="ew")
-    text_frame.rowconfigure(0, weight=1)
-    text_frame.columnconfigure(0, weight=1)
-
-    try:
-        if records_path.is_file():
-            records = records_path.read_text(
-                encoding="utf-8",
-                errors="replace",
-            )
-        else:
-            records = "No records file exists yet."
-    except OSError as error:
-        records = f"Could not read records: {error}"
-
-    text.insert("1.0", records)
-    text.configure(state="disabled")
 
 def _ShowDatabaseDiagnostic(ref):
     configured_path = ref.network_base_path_variable.get().strip()
@@ -99,10 +47,12 @@ def _ShowDatabaseDiagnostic(ref):
         return
 
     try:
+        from db import fossadb
+
         diagnostic = fossadb.FossaDB.DiagnoseDatabaseStorage(
             Path(configured_path).expanduser().resolve()
         )
-    except (OSError, RuntimeError, ValueError) as error:
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
         messagebox.showerror(
             "Database Storage Diagnostic",
             f"Could not inspect the configured database path: {error}",
@@ -146,22 +96,12 @@ def _ShowDatabaseDiagnostic(ref):
         command=copy_report,
     ).pack(pady=(0, 10))
 
-def _FreeUpStuckWorkers(ref):
-    try:
-        core.FossaWorker.DestroyAll()
-        messagebox.showinfo(
-            "Free Up Stuck Workers",
-            "All active Fossa workers were destroyed.",
-            parent=ref.main_window,
-        )
-    except Exception as error:
-        messagebox.showerror(
-            "Free Up Stuck Workers",
-            f"Could not destroy all active workers: {error}",
-            parent=ref.main_window,
-        )
 
 def _ShowApprovalLog(ref):
+    show_git_log = getattr(ref, "_show_approval_log", None)
+    if callable(show_git_log):
+        return show_git_log()
+
     popup = tk.Toplevel(ref.main_window)
     popup.title("Approval Log")
     popup.geometry("700x500")
@@ -225,8 +165,11 @@ def _ShowApprovalLog(ref):
                     )
             lines.append("")
 
-    text.insert("1.0", "\n".join(lines) if len(lines) > 2 else "No approval activity logged.")
+    text.insert(
+        "1.0", "\n".join(lines) if len(lines) > 2 else "No approval activity logged."
+    )
     text.configure(state="disabled")
+
 
 def _SelectedLockFile(ref):
     selection = ref.locks_treeview.selection()
@@ -239,105 +182,108 @@ def _SelectedLockFile(ref):
     metadata = getattr(ref, "all_files_metadata", {}).get(item_id, {})
     return filepath, metadata if isinstance(metadata, dict) else {}
 
+
 def FossaUpdateSSOTButtons(ref):
+    update_file_buttons = getattr(ref, "_update_file_buttons", None)
+    if callable(update_file_buttons):
+        return update_file_buttons()
+
     filepath, metadata = _SelectedLockFile(ref)
     if not isinstance(metadata, dict):
         metadata = {}
     has_selection = filepath is not None
+    is_ssot = has_selection and str(metadata.get("status", "")).casefold() == "ssot"
     can_open = (
         has_selection
         and isinstance(filepath, str)
         and Path(filepath).is_file()
+        and not is_ssot
         and getattr(ref, "database_connected", False)
         and getattr(ref, "blender_ready", False)
         and bool(getattr(ref, "selected_who", None))
     )
-    ref.open_file_button.configure(
-        state="normal" if can_open else "disabled"
-    )
-    try:
-        status = str(metadata.get("status", "")).casefold()
-    except:
-        status = "wip"
-    is_ssot = has_selection and status == "ssot"
+    ref.open_file_button.configure(state="normal" if can_open else "disabled")
+    if is_ssot:
+        ref.open_file_button.pack_forget()
+    elif not ref.open_file_button.winfo_manager():
+        ref.open_file_button.pack(pady=5, fill="x", expand=True)
     checklist = metadata.get("checklist", {})
     checklist_complete = (
         isinstance(checklist, dict)
         and bool(checklist)
         and all(value is True for value in checklist.values())
     )
-    unlock_requested = bool(metadata.get("unlock_requested", False))
+    promotion_requested = bool(
+        metadata.get(
+            "ssot_promotion_requested",
+            metadata.get("unlock_requested", False),
+        )
+    )
+    promotion_ready = bool(
+        metadata.get(
+            "ssot_promotion_ready",
+            metadata.get("unlock_ssot_ready", False),
+        )
+    )
     ref.view_ssot_checklist_button.configure(
         state="normal" if has_selection else "disabled"
     )
-    if has_selection and not is_ssot and checklist_complete and not unlock_requested:
-        ref.request_unlock_ssot_button.configure(state="normal")
-        if not ref.request_unlock_ssot_button.winfo_manager():
-            ref.request_unlock_ssot_button.pack(
+    promotion_button = getattr(ref, "ssot_promotion_button", None)
+    if promotion_button is None:
+        promotion_button = getattr(ref, "request_unlock_ssot_button", None)
+    if promotion_button is None:
+        return
+
+    if (
+        has_selection
+        and not is_ssot
+        and checklist_complete
+        and not promotion_requested
+        and not promotion_ready
+    ):
+        promotion_button.configure(state="normal")
+        if not promotion_button.winfo_manager():
+            promotion_button.pack(
                 pady=5,
                 fill="x",
                 expand=True,
             )
     else:
-        ref.request_unlock_ssot_button.pack_forget()
+        promotion_button.pack_forget()
+
 
 def FossaOpenSelectedLockFile(ref):
-    from gui.methods.BlenderActions import _CheckoutAndOpenBlenderFile
-    from gui.methods.MainLists import (
-        FossaUpdateMainFileLists,
-        _ProjectForPath,
-    )
-
     filepath, metadata = _SelectedLockFile(ref)
     if filepath is None:
         return False
-    filepath = Path(filepath)
+    open_file = getattr(ref, "_checkout_and_launch", None)
+    if callable(open_file):
+        return open_file(filepath, metadata)
 
     try:
-        if not getattr(ref, "database_connected", False) or ref.database is None:
-            raise RuntimeError("The database is not connected.")
-        if not getattr(ref, "blender_ready", False):
-            raise RuntimeError("The Blender executable is not configured.")
-        if not filepath.is_file():
-            raise FileNotFoundError(f"Blender file is unavailable: {filepath}")
-        artist = getattr(ref, "selected_who", None)
-        if not artist:
-            raise RuntimeError("Choose an artist before opening a Blender file.")
-
-        project = _ProjectForPath(ref, filepath)
-        worker_path = (
-            project.directory_path
-            if project is not None
-            else ref.get_worker_network_base_path()
-        )
-        return _CheckoutAndOpenBlenderFile(
-            ref,
-            artist,
-            filepath,
-            worker_path,
-            metadata,
-        )
-    except Exception as error:
+        raise RuntimeError("The Git-backed file-open handler is unavailable.")
+    except RuntimeError as error:
         messagebox.showerror(
             "Could not open Blender file",
             str(error),
             parent=ref.main_window,
         )
-        FossaUpdateMainFileLists(ref, schedule=False)
+        _refresh_file_lists(ref)
         return False
 
+
 def FossaOpenSSOTChecklist(ref):
+    show_metadata = getattr(ref, "_show_selected_file_metadata", None)
+    if callable(show_metadata):
+        return show_metadata()
+
     filepath, initial_metadata = _SelectedLockFile(ref)
     if filepath is None:
         return
 
     snapshot = ref.database.GetDatabaseSnapshot()
     file_index = snapshot.get("__blender_files__", {})
-    file_metadata = (
-        file_index.get(filepath, {})
-        if isinstance(file_index, dict)
-        else {}
-    )
+    file_metadata = file_index.get(filepath, {}) if isinstance(file_index, dict) else {}
     if not isinstance(file_metadata, dict):
         file_metadata = {}
     if not file_metadata:
@@ -380,9 +326,7 @@ def FossaOpenSSOTChecklist(ref):
     checklist_frame = ttk.Frame(canvas)
     checklist_frame.bind(
         "<Configure>",
-        lambda _event: canvas.configure(
-            scrollregion=canvas.bbox("all")
-        ),
+        lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
     )
     canvas.create_window((0, 0), window=checklist_frame, anchor="nw")
     canvas.configure(yscrollcommand=scrollbar.set)
@@ -407,15 +351,14 @@ def FossaOpenSSOTChecklist(ref):
     def save_checklist():
         try:
             updated = {
-                item: bool(variable.get())
-                for item, variable in variables.items()
+                item: bool(variable.get()) for item, variable in variables.items()
             }
             ref.database.UpdateBlenderFileChecklist(
                 ref.selected_who or "",
                 filepath,
                 updated,
             )
-            _Helpers.FossaUpdateMainFileLists(ref, schedule=False)
+            _refresh_file_lists(ref)
             popup.destroy()
         except Exception as error:
             messagebox.showerror(
@@ -430,7 +373,7 @@ def FossaOpenSSOTChecklist(ref):
                 ref.selected_who or "",
                 filepath,
             )
-            _Helpers.FossaUpdateMainFileLists(ref, schedule=False)
+            _refresh_file_lists(ref)
             popup.destroy()
             messagebox.showinfo(
                 "SSOT Unlock",
@@ -451,7 +394,7 @@ def FossaOpenSSOTChecklist(ref):
                 filepath,
                 ref.selected_who or "",
             )
-            _Helpers.FossaUpdateMainFileLists(ref, schedule=False)
+            _refresh_file_lists(ref)
             popup.destroy()
             messagebox.showinfo(
                 "SSOT Unlock",
@@ -473,7 +416,7 @@ def FossaOpenSSOTChecklist(ref):
                 filepath,
                 ref.selected_who or "",
             )
-            _Helpers.FossaUpdateMainFileLists(ref, schedule=False)
+            _refresh_file_lists(ref)
             popup.destroy()
             messagebox.showinfo(
                 "SSOT Unlock",
@@ -511,8 +454,7 @@ def FossaOpenSSOTChecklist(ref):
         approval_label = ttk.Label(
             approval_frame,
             text=f"{len(approvals)}/{ref.database.REQUIRED_PROJECT_APPROVALS} "
-            f"approvals"
-            + (f" ({', '.join(approvals)})" if approvals else ""),
+            f"approvals" + (f" ({', '.join(approvals)})" if approvals else ""),
         )
         approval_label.pack(anchor="w", padx=5, pady=5)
         rejections = file_metadata.get("unlock_rejection_names", [])
@@ -541,7 +483,11 @@ def FossaOpenSSOTChecklist(ref):
             command=request_unlock,
         ).pack(side="left", padx=(5, 0))
 
+
 def _RestartFossa(ref):
+    confirm_restart = getattr(ref, "_confirm_restart", None)
+    if callable(confirm_restart):
+        return confirm_restart()
     if not messagebox.askyesno(
         "Restart Fossa",
         "Restart Fossa and close the current application window?",
@@ -550,30 +496,23 @@ def _RestartFossa(ref):
         return
 
     main_window = ref.main_window
-    _Helpers._cancel_scheduled_callbacks(ref, main_window)
+    for timer_name in (
+        "main_ready_timer",
+        "status_bar_timer",
+        "main_file_lists_timer",
+        "projects_timer",
+        "approval_poll_timer",
+        "approval_check_idle_timer",
+    ):
+        timer_id = getattr(ref, timer_name, None)
+        if timer_id is not None:
+            try:
+                main_window.after_cancel(timer_id)
+            except tk.TclError:
+                pass
 
     def restart():
-        cleanup_error = None
-        try:
-            BlenderSessionMonitor.StopAll()
-        except Exception as error:
-            cleanup_error = error
-        try:
-            core.FossaWorker.DestroyAll()
-        except Exception as error:
-            if cleanup_error is None:
-                cleanup_error = error
-
         def finish_restart():
-            if cleanup_error is not None:
-                messagebox.showerror(
-                    "Restart Fossa",
-                    f"Fossa could not be cleaned up before restarting: "
-                    f"{cleanup_error}",
-                    parent=main_window,
-                )
-                return
-
             try:
                 if getattr(sys, "frozen", False):
                     command = [sys.executable, *sys.argv[1:]]
@@ -603,7 +542,12 @@ def _RestartFossa(ref):
         daemon=True,
     ).start()
 
+
 def _FixStrandedCheckouts(ref):
+    show_git_checkouts = getattr(ref, "_show_checkouts", None)
+    if callable(show_git_checkouts):
+        return show_git_checkouts()
+
     if not messagebox.askyesno(
         "Fix Stranded Checkouts",
         "Discard every checked-out or pending Blender file? "
@@ -619,30 +563,6 @@ def _FixStrandedCheckouts(ref):
 
     def cleanup():
         try:
-            BlenderSessionMonitor.StopAll()
-            core.FossaWorker.DestroyAll()
-            snapshot = ref.database.GetDatabaseSnapshot()
-            artists = [
-                str(artist)
-                for artist, artist_data in snapshot.items()
-                if artist not in {"__projects__", "__blender_files__"}
-                and isinstance(artist_data, dict)
-            ]
-            for artist in artists:
-                BlenderSessionCachePath(artist).unlink(missing_ok=True)
-            try:
-                from workers.platform_dirs import PlatformDirs
-
-                appdata = PlatformDirs(
-                    "Fossa",
-                    "Joseph Hansen",
-                    ensure_exists=True,
-                ).user_data_path
-                (appdata / f"{core.LFRoles.CACHING.value}.flf").unlink(
-                    missing_ok=True
-                )
-            except OSError:
-                pass
             cleared_artists = ref.database.ResetStrandedCheckouts()
             result = (len(cleared_artists), None)
         except Exception as error:
@@ -661,7 +581,7 @@ def _FixStrandedCheckouts(ref):
 
             ref._pending_blender_creation = None
             ref.command_execute_button.configure(state="normal")
-            _Helpers.FossaUpdateMainFileLists(ref, schedule=False)
+            _refresh_file_lists(ref)
             messagebox.showinfo(
                 "Fix Stranded Checkouts",
                 f"Cleared {result[0]} checked-out or pending artist state(s).",
@@ -688,35 +608,27 @@ def _FixStrandedCheckouts(ref):
             parent=ref.main_window,
         )
 
+
 def FossaMenus(ref):
     root = ref.main_window
     menubar = Menu(ref.main_window)
     root.config(menu=menubar)
     options_menu = Menu(menubar, tearoff=False)
-    settings_menu = Menu(menubar,tearoff=False)
+    settings_menu = Menu(menubar, tearoff=False)
     tools_menu = Menu(menubar, tearoff=False)
 
-    options_menu.add_command(
-        label='Increase Font Size',
-        command=ref.increase_font_size
-    )
-    
-    settings_menu.add_command(label="Settings", command=lambda: CreatorsSettings.show_settings_window(ref))
-    
-    options_menu.add_command(
-            label='Decrease Font Size',
-            command=ref.decrease_font_size
+    options_menu.add_command(label="Increase Font Size", command=ref.increase_font_size)
+
+    settings_menu.add_command(
+        label="Settings", command=lambda: CreatorsSettings.show_settings_window(ref)
     )
 
-    menubar.add_cascade(
-        label="Appearance",
-        menu=options_menu)
-    
-    menubar.add_cascade(
-        label="Settings",
-        menu=settings_menu
-    )
-    
+    options_menu.add_command(label="Decrease Font Size", command=ref.decrease_font_size)
+
+    menubar.add_cascade(label="Appearance", menu=options_menu)
+
+    menubar.add_cascade(label="Settings", menu=settings_menu)
+
     tools_menu.add_command(
         label="Fix Stranded Checkouts",
         command=lambda: _FixStrandedCheckouts(ref),
@@ -726,23 +638,12 @@ def FossaMenus(ref):
         command=lambda: _ShowApprovalLog(ref),
     )
     tools_menu.add_command(
-        label="Open Records",
-        command=lambda: _OpenRecordsPopup(ref),
-    )
-    tools_menu.add_command(
         label="Diagnose Database Storage",
         command=lambda: _ShowDatabaseDiagnostic(ref),
-    )
-    tools_menu.add_command(
-        label="Free Up Stuck Workers",
-        command=lambda: _FreeUpStuckWorkers(ref),
     )
     tools_menu.add_command(
         label="Restart Fossa",
         command=lambda: _RestartFossa(ref),
     )
-    
-    menubar.add_cascade(
-            label="Tools",
-            menu=tools_menu
-        )
+
+    menubar.add_cascade(label="Tools", menu=tools_menu)

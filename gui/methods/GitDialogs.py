@@ -14,6 +14,26 @@ from gui.methods.GitConfig import GUI_ROOT, PROJECT_ROOT
 
 class GitDialogMethods:
     @staticmethod
+    def file_checkout_owners(state, filepath):
+        artists = state.get("artists", {})
+        if not isinstance(artists, dict):
+            return []
+        return sorted(
+            artist
+            for artist, artist_state in artists.items()
+            if isinstance(artist, str)
+            and isinstance(artist_state, dict)
+            and artist_state.get("current_file") == filepath
+        )
+
+    @staticmethod
+    def file_checkout_status(owners, artist):
+        if not owners:
+            return "Checked in"
+        displayed_owners = ["you" if owner == artist else owner for owner in owners]
+        return f"Checked out by {', '.join(displayed_owners)}"
+
+    @staticmethod
     def pending_approval_items(state, artist):
         items = []
         projects = state.get("projects", {})
@@ -67,11 +87,11 @@ class GitDialogMethods:
             for filepath, metadata in files.items():
                 if not isinstance(filepath, str) or not isinstance(metadata, dict):
                     continue
-                if not metadata.get("unlock_requested"):
+                if not metadata.get("ssot_promotion_requested"):
                     continue
-                requester = metadata.get("unlock_requested_by", "Unknown")
-                approvals = metadata.get("unlock_approval_names", [])
-                rejections = metadata.get("unlock_rejection_names", [])
+                requester = metadata.get("ssot_promotion_requested_by", "Unknown")
+                approvals = metadata.get("ssot_promotion_approval_names", [])
+                rejections = metadata.get("ssot_promotion_rejection_names", [])
                 approvals = (
                     [name for name in approvals if isinstance(name, str)]
                     if isinstance(approvals, list)
@@ -82,11 +102,7 @@ class GitDialogMethods:
                     if isinstance(rejections, list)
                     else []
                 )
-                if (
-                    requester == artist
-                    or artist in approvals
-                    or artist in rejections
-                ):
+                if requester == artist or artist in approvals or artist in rejections:
                     continue
                 checklist = metadata.get("checklist", {})
                 if not isinstance(checklist, dict):
@@ -101,6 +117,10 @@ class GitDialogMethods:
                             value is True for value in checklist.values()
                         ),
                         "checklist_total": len(checklist),
+                        "checkout_owners": GitDialogMethods.file_checkout_owners(
+                            state,
+                            filepath,
+                        ),
                         "approvals": approvals,
                         "rejections": rejections,
                         "required_approvals": 2,
@@ -125,6 +145,7 @@ class GitDialogMethods:
         existing_popup = getattr(self, "_pending_approvals_window", None)
         if existing_popup is not None and existing_popup.winfo_exists():
             existing_popup.lift()
+            self._mark_pending_approval_opened(existing_popup)
             return existing_popup
         try:
             self._state = self.repository.read()
@@ -225,7 +246,19 @@ class GitDialogMethods:
         ).pack(side="right")
 
         populate()
+        self._mark_pending_approval_opened(popup)
+        CreatorsProjectApprovals.fit_dialog_to_content(popup, 780, 620)
         return popup
+
+    def _mark_pending_approval_opened(self, parent):
+        try:
+            self.mark_pending_approval_opened()
+        except (OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not save pending approvals reminder status",
+                str(error),
+                parent=parent,
+            )
 
     def _close_pending_approvals(self, popup):
         if getattr(self, "_pending_approvals_window", None) is popup:
@@ -256,6 +289,14 @@ class GitDialogMethods:
         if not is_project:
             if item["action"]:
                 ttk.Label(card, text=f"Action: {item['action']}").pack(anchor="w")
+            checkout_status = self.file_checkout_status(
+                item.get("checkout_owners", []),
+                self.selected_who,
+            )
+            ttk.Label(
+                card,
+                text=f"File: {checkout_status}",
+            ).pack(anchor="w")
             ttk.Label(
                 card,
                 text=(
@@ -291,6 +332,20 @@ class GitDialogMethods:
 
         buttons = ttk.Frame(card)
         buttons.pack(fill="x", pady=(4, 0))
+        if not is_project:
+            files = self._state.get("files", {})
+            file_metadata = (
+                files.get(item["filepath"], {}) if isinstance(files, dict) else {}
+            )
+            ttk.Button(
+                buttons,
+                text="Open File",
+                state=("disabled" if item.get("checkout_owners") else "normal"),
+                command=lambda: self._checkout_and_launch(
+                    item["filepath"],
+                    file_metadata,
+                ),
+            ).pack(side="left")
         ttk.Button(
             buttons,
             text="Reject",
@@ -340,13 +395,13 @@ class GitDialogMethods:
                     )
                 result = None
             elif approved:
-                result = self.repository.transact_approve_ssot_unlock(
+                result = self.repository.transact_approve_ssot_promotion(
                     uuid4().hex,
                     item["filepath"],
                     self.selected_who,
                 )
             else:
-                self.repository.transact_reject_ssot_unlock(
+                self.repository.transact_reject_ssot_promotion(
                     uuid4().hex,
                     item["filepath"],
                     self.selected_who,
@@ -396,13 +451,17 @@ class GitDialogMethods:
             )
             return
         artists = self._state.get("artists", {})
-        rows = [
-            (str(artist), data.get("current_file"))
-            for artist, data in artists.items()
-            if isinstance(data, dict)
-            and isinstance(data.get("current_file"), str)
-            and data.get("current_file")
-        ] if isinstance(artists, dict) else []
+        rows = (
+            [
+                (str(artist), data.get("current_file"))
+                for artist, data in artists.items()
+                if isinstance(data, dict)
+                and isinstance(data.get("current_file"), str)
+                and data.get("current_file")
+            ]
+            if isinstance(artists, dict)
+            else []
+        )
         if not rows:
             return self._show_text_popup(
                 "Fix Crashed Checkouts",
@@ -527,7 +586,7 @@ class GitDialogMethods:
             for filepath, metadata in files.items():
                 if not isinstance(metadata, dict):
                     continue
-                history = metadata.get("ssot_unlock_history", [])
+                history = metadata.get("ssot_promotion_history", [])
                 if not isinstance(history, list):
                     continue
                 for request in history:
@@ -557,23 +616,6 @@ class GitDialogMethods:
             "Approval Log",
             "\n".join(lines) if lines else "No approval activity logged.",
         )
-
-    def _show_git_log(self, title):
-        if self.repository is None:
-            return self._show_text_popup(
-                title,
-                "Connect to Git in Settings to view records.",
-            )
-        try:
-            records = self.repository._run_git(
-                "log",
-                "-25",
-                "--date=iso",
-                "--format=%h %ad %an%n    %s%n    %(trailers)",
-            ).stdout
-        except GitMetadataError as error:
-            records = f"Could not read Git records: {error}"
-        return self._show_text_popup(title, records or "No Git records yet.")
 
     def _show_storage_diagnostic(self):
         bridge_path = (

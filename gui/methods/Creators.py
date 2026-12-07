@@ -1,10 +1,12 @@
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
 
 from methods.Filters import Filters
 from methods.Populators import Populators
 from objects.Project import Project, Status
+
 
 class CreatorsMaintab:
     @staticmethod
@@ -24,6 +26,13 @@ class CreatorsMaintab:
             variable=ref.show_checklist_percentages_var,
             command=ref._toggle_checklist_percentage_display,
         )
+        font_menu = tk.Menu(appearance_menu, tearoff=False)
+        for font_name in sorted(tkfont.families()):
+            font_menu.add_command(
+                label=font_name, command=lambda name=font_name: ref.change_font(name)
+            )
+        appearance_menu.add_cascade(label="Font", menu=font_menu)
+
         menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
         settings_menu = tk.Menu(menu_bar, tearoff=False)
         settings_menu.add_command(
@@ -32,32 +41,39 @@ class CreatorsMaintab:
         )
         menu_bar.add_cascade(label="Settings", menu=settings_menu)
         tools_menu = tk.Menu(menu_bar, tearoff=False)
-        tools_menu.add_command(label="Refresh", command=ref.refresh_git_state)
-        tools_menu.add_command(
+
+        diagnostics_menu = tk.Menu(tools_menu, tearoff=False)
+        tools_menu.add_cascade(label="Diagnostics", menu=diagnostics_menu)
+
+        fixes_menu = tk.Menu(tools_menu, tearoff=False)
+        tools_menu.add_cascade(label="Fixes", menu=fixes_menu)
+
+        diagnostics_menu.add_command(label="Refresh", command=ref.refresh_git_state)
+        fixes_menu.add_command(
             label="Fix Crashed Checkouts",
             command=ref._show_checkouts,
         )
-        tools_menu.add_command(
+        fixes_menu.add_command(
             label="Fix Missing Incrementals",
             command=ref._fix_missing_incrementals,
+        )
+        fixes_menu.add_command(
+            label="Cleanup Deleted Files",
+            command=ref._cleanup_deleted_files,
         )
         tools_menu.add_command(
             label="Show Approval Log",
             command=ref._show_approval_log,
         )
-        tools_menu.add_command(
-            label="Open Records",
-            command=lambda: ref._show_git_log("Fossa Records"),
-        )
-        tools_menu.add_command(
+        diagnostics_menu.add_command(
             label="Diagnose Git Metadata Storage",
             command=ref._show_storage_diagnostic,
         )
-        tools_menu.add_command(
+        diagnostics_menu.add_command(
             label="Process Pending Metadata",
             command=ref._process_pending_metadata,
         )
-        tools_menu.add_command(
+        fixes_menu.add_command(
             label="Restart Fossa",
             command=ref._confirm_restart,
         )
@@ -77,41 +93,43 @@ class CreatorsMaintab:
     @staticmethod
     def create_tab_container(window):
         notebook = ttk.Notebook(window)
-        notebook.pack(expand=True, fill='both')
+        notebook.pack(expand=True, fill="both")
         return notebook
 
     @staticmethod
     def create_main_toolbar(window):
         toolbar = ttk.Frame(window)
-        toolbar.pack(side='top', fill='x')
+        toolbar.pack(side="top", fill="x")
         return toolbar
 
     @staticmethod
     def create_main_statusbar(window):
         statusbar = ttk.Frame(window)
-        statusbar.pack(side='bottom', fill='x')
+        statusbar.pack(side="bottom", fill="x")
         return statusbar
 
     @staticmethod
     def create_tab_main(notebook):
         main_tab = ttk.Frame(notebook)
-        main_tab.pack(fill='both', expand=True)
-        notebook.add(main_tab, text='Main')
+        main_tab.pack(fill="both", expand=True)
+        notebook.add(main_tab, text="Main")
         return main_tab
 
     @staticmethod
     def create_tab_all_files(notebook):
         all_files_tab = ttk.Frame(notebook)
-        all_files_tab.pack(fill='both', expand=True)
-        notebook.add(all_files_tab, text='All Files')
+        all_files_tab.pack(fill="both", expand=True)
+        notebook.add(all_files_tab, text="All Files")
         return all_files_tab
-    
+
     @staticmethod
     def create_command_entry_frame(parent):
         command_bar_frame = ttk.Frame(parent)
-        command_bar_frame.pack(fill='x', expand=False, padx=5, pady=40, side='top', anchor='w')
+        command_bar_frame.pack(
+            fill="x", expand=False, padx=5, pady=40, side="top", anchor="w"
+        )
         return command_bar_frame
-    
+
     @staticmethod
     def fill_command_entry_frame(ref):
         # Keep the action on its own row so project and target selectors fit below it.
@@ -132,7 +150,7 @@ class CreatorsMaintab:
             style="CommandBar.TLabel",
             font=command_font,
         )
-        action_label.pack(side='left', padx=5)
+        action_label.pack(side="left", padx=5)
         ref.command_action_var = tk.StringVar(value="Action")
         ref.command_action_optionbox = ttk.OptionMenu(
             ref.command_action_row,
@@ -141,14 +159,14 @@ class CreatorsMaintab:
             "Action",
             style="CommandBar.TMenubutton",
         )
-        ref.command_action_optionbox.pack(side='left', padx=5)
+        ref.command_action_optionbox.pack(side="left", padx=5)
         second_command_label = ttk.Label(
             ref.command_details_row,
             text="in",
             style="CommandBar.TLabel",
             font=command_font,
         )
-        second_command_label.pack(side='left', padx=5)
+        second_command_label.pack(side="left", padx=5)
         ref.command_project_var = tk.StringVar(value="Project")
         ref.command_project_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -157,14 +175,14 @@ class CreatorsMaintab:
             "Project",
             style="CommandBar.TMenubutton",
         )
-        ref.command_project_optionbox.pack(side='left', padx=5)
+        ref.command_project_optionbox.pack(side="left", padx=5)
         ref.command_target_label = ttk.Label(
             ref.command_details_row,
             text="for",
             style="CommandBar.TLabel",
             font=command_font,
         )
-        ref.command_target_label.pack(side='left', padx=5)
+        ref.command_target_label.pack(side="left", padx=5)
         ref.command_character_var = tk.StringVar(value="Character")
         ref.command_character_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -173,7 +191,7 @@ class CreatorsMaintab:
             "Character",
             style="CommandBar.TMenubutton",
         )
-        ref.command_character_optionbox.pack(side='left', padx=5)
+        ref.command_character_optionbox.pack(side="left", padx=5)
         ref.command_prop_var = tk.StringVar(value="Prop")
         ref.command_prop_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -182,7 +200,7 @@ class CreatorsMaintab:
             "Prop",
             style="CommandBar.TMenubutton",
         )
-        ref.command_prop_optionbox.pack(side='left', padx=5)
+        ref.command_prop_optionbox.pack(side="left", padx=5)
         ref.command_scene_var = tk.StringVar(value="Level")
         ref.command_scene_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -191,7 +209,7 @@ class CreatorsMaintab:
             "Level",
             style="CommandBar.TMenubutton",
         )
-        ref.command_scene_optionbox.pack(side='left', padx=5)
+        ref.command_scene_optionbox.pack(side="left", padx=5)
         ref.command_shot_var = tk.StringVar(value="Shot")
         ref.command_shot_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -200,7 +218,7 @@ class CreatorsMaintab:
             "Shot",
             style="CommandBar.TMenubutton",
         )
-        ref.command_shot_optionbox.pack(side='left', padx=5)
+        ref.command_shot_optionbox.pack(side="left", padx=5)
         ref.command_setting_var = tk.StringVar(value="Setting")
         ref.command_setting_optionbox = ttk.OptionMenu(
             ref.command_details_row,
@@ -209,13 +227,13 @@ class CreatorsMaintab:
             "Setting",
             style="CommandBar.TMenubutton",
         )
-        ref.command_setting_optionbox.pack(side='left', padx=5)
+        ref.command_setting_optionbox.pack(side="left", padx=5)
         ref.command_execute_button = ttk.Button(
             ref.command_details_row,
             text="Go",
             style="Go.TButton",
         )
-        ref.command_execute_button.pack(side='left', padx=5)
+        ref.command_execute_button.pack(side="left", padx=5)
         for optionbox in (
             ref.command_action_optionbox,
             ref.command_project_optionbox,
@@ -226,11 +244,13 @@ class CreatorsMaintab:
             ref.command_setting_optionbox,
         ):
             optionbox["menu"].configure(font=command_font)
-        
+
     @staticmethod
     def create_current_files_frame(parent):
         current_files_frame = ttk.Frame(parent, style="CurrentFiles.TFrame")
-        current_files_frame.pack(fill='both', expand=True, side='left', padx=5, pady=5, anchor='s')
+        current_files_frame.pack(
+            fill="both", expand=True, side="left", padx=5, pady=5, anchor="s"
+        )
         return current_files_frame
 
     @staticmethod
@@ -239,14 +259,14 @@ class CreatorsMaintab:
             ref.current_files_frame,
             text="Currently Checked Out",
             font=ref.command_font,
-            anchor='w',
+            anchor="w",
             style="CurrentFiles.TLabel",
-        ).pack(side='top', fill='x', padx=5, pady=5)
-    
+        ).pack(side="top", fill="x", padx=5, pady=5)
+
     @staticmethod
     def create_recent_files_frame(parent):
         recent_files_frame = ttk.Frame(parent)
-        recent_files_frame.grid(row=0, column=1, sticky='nsew', padx=(2, 5), pady=5)
+        recent_files_frame.grid(row=0, column=1, sticky="nsew", padx=(2, 5), pady=5)
         return recent_files_frame
 
     @staticmethod
@@ -255,37 +275,45 @@ class CreatorsMaintab:
             ref.recent_files_frame,
             text="Recent Files",
             font=ref.command_font,
-            anchor='w',
-        ).pack(side='top', fill='x', pady=5)
+            anchor="w",
+        ).pack(side="top", fill="x", pady=5)
 
     @staticmethod
     def create_recent_files_tree_frame(ref):
         tree_frame = ttk.Frame(ref.recent_files_frame)
-        tree_frame.pack(side='top', fill='x')
+        tree_frame.pack(side="top", fill="both", expand=True)
         return tree_frame
 
     @staticmethod
     def create_recent_files_note_frame(ref):
         notes_frame = ttk.Frame(ref.recent_files_frame)
-        notes_frame.pack(side='top', fill='both', expand=True, pady=(5, 0))
+        notes_frame.pack(side="top", fill="x", expand=False, pady=(5, 0))
+
+        ref.recent_files_mine_only = tk.BooleanVar(ref, value=False)
+        ttk.Checkbutton(
+            notes_frame,
+            text="Show only mine",
+            variable=ref.recent_files_mine_only,
+            command=lambda: Filters.filter_mine_only_recents(ref),
+        ).pack(side="top", anchor="w")
 
         ttk.Label(
             notes_frame,
             text="Notes",
             font=ref.treeview_heading_font_small,
-            anchor='w',
-        ).pack(side='top', fill='x', pady=(0, 2))
+            anchor="w",
+        ).pack(side="top", fill="x", pady=(0, 2))
 
         notes_text = tk.Text(
             notes_frame,
-            height=4,
-            wrap='word',
+            height=6,
+            wrap="word",
             font=ref.treeview_font,
-            state='disabled',
+            state="disabled",
             exportselection=False,
             takefocus=False,
             bg="#2B2D32",
-            
+            selectborderwidth=0,
         )
         notes_scrollbar = ttk.Scrollbar(
             notes_frame,
@@ -293,8 +321,8 @@ class CreatorsMaintab:
             command=notes_text.yview,
         )
         notes_text.configure(yscrollcommand=notes_scrollbar.set)
-        notes_text.pack(side='left', fill='both', expand=True)
-        notes_scrollbar.pack(side='right', fill='y')
+        notes_text.pack(side="left", fill="x", expand=True)
+        notes_scrollbar.pack(side="right", fill="y")
 
         ref.recent_files_notes_text = notes_text
 
@@ -305,12 +333,12 @@ class CreatorsMaintab:
             text="Open",
             style="Go.TButton",
         )
-        ref.open_recent_file_button.pack(side='bottom', fill='x', pady=(5, 0))
+        ref.open_recent_file_button.pack(side="bottom", fill="x", pady=(5, 0))
 
     @staticmethod
     def create_file_lists_frame(parent):
         file_lists_frame = ttk.Frame(parent)
-        file_lists_frame.pack(fill='both', expand=True, side='top')
+        file_lists_frame.pack(fill="both", expand=True, side="top")
         file_lists_frame.grid_columnconfigure(0, weight=6, uniform="file_lists")
         file_lists_frame.grid_columnconfigure(1, weight=5, uniform="file_lists")
         file_lists_frame.grid_rowconfigure(0, weight=1)
@@ -320,24 +348,41 @@ class CreatorsMaintab:
     @staticmethod
     def create_main_content_left_frame(parent):
         left_frame = ttk.Frame(parent)
-        left_frame.grid(row=0, column=0, sticky='nsew', padx=(5, 2), pady=5)
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=(5, 2), pady=5)
         left_frame.ref = parent.ref
         return left_frame
 
     @staticmethod
     def create_locks_frame(parent):
+        parent.grid_columnconfigure(0, weight=2, uniform="all_files")
+        parent.grid_columnconfigure(1, weight=1, uniform="all_files")
+        parent.grid_rowconfigure(0, weight=1)
         locks_frame = ttk.Frame(parent)
-        locks_frame.pack(fill='both', expand=True, side='left', padx=5, pady=5)
-        locks_frame_label = ttk.Label(locks_frame, text="SSOT/WIP", font=parent.ref.command_font, anchor='n')
-        locks_frame_label.pack(side='top', pady=5)
+        locks_frame.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+            padx=5,
+            pady=5,
+        )
+        locks_frame_label = ttk.Label(
+            locks_frame, text="SSOT/WIP", font=parent.ref.command_font, anchor="n"
+        )
+        locks_frame_label.pack(side="top", pady=5)
         return locks_frame
 
     @staticmethod
     def create_locks_details_frame(parent):
         locks_details_frame = ttk.Frame(parent)
-        locks_details_frame.pack(fill='x', expand=True, side='right', padx=5, pady=5, anchor='n')
+        locks_details_frame.grid(
+            row=0,
+            column=1,
+            sticky="new",
+            padx=5,
+            pady=5,
+        )
         return locks_details_frame
-    
+
     @staticmethod
     def create_locks_details_buttons(ref):
         notes_frame = ttk.Frame(ref.locks_details_frame)
@@ -373,9 +418,9 @@ class CreatorsMaintab:
             text="Open File",
             style="Go.TButton",
         )
-        ref.request_unlock_ssot_button = ttk.Button(
+        ref.ssot_promotion_button = ttk.Button(
             ref.locks_details_frame,
-            text="Request Unlock",
+            text="Request SSOT Approval",
         )
         ref.view_ssot_checklist_button = ttk.Button(
             ref.locks_details_frame,
@@ -383,17 +428,19 @@ class CreatorsMaintab:
         )
         ref.open_file_button.pack(side="bottom", pady=5, fill="x")
         ref.view_ssot_checklist_button.pack(side="bottom", pady=5, fill="x")
-        ref.request_unlock_ssot_button.pack(side="bottom", pady=5, fill="x")
-    
+        ref.ssot_promotion_button.pack(side="bottom", pady=5, fill="x")
+
     @staticmethod
     def create_locks_treeview(ref):
-        columns = ("Project", "Details", "Version", "Type", "Status", "Checklist", "UA")
+        columns = ("Details", "Project", "Version", "Type", "Status", "Checklist", "UA")
         filter_frame = ttk.Frame(ref.locks_frame)
-        filter_frame.pack(fill='x', side='top', padx=5, pady=(0, 5))
-        ttk.Label(filter_frame, text="Filter:").pack(side='left', padx=(0, 5))
+        filter_frame.pack(fill="x", side="top", padx=5, pady=(0, 5))
+        ttk.Label(filter_frame, text="Filter:").pack(side="left", padx=(0, 5))
         ref.all_files_filter_var = tk.StringVar()
-        ref.all_files_filter_entry = ttk.Entry(filter_frame, textvariable=ref.all_files_filter_var)
-        ref.all_files_filter_entry.pack(side='left', fill='x', expand=True)
+        ref.all_files_filter_entry = ttk.Entry(
+            filter_frame, textvariable=ref.all_files_filter_var
+        )
+        ref.all_files_filter_entry.pack(side="left", fill="x", expand=True)
         ttk.Label(filter_frame, text="Type:").pack(side="left", padx=(8, 4))
         ref.all_files_type_filter_var = tk.StringVar(value="All types")
         ref.all_files_type_filter = ttk.Combobox(
@@ -414,7 +461,7 @@ class CreatorsMaintab:
             padx=5,
             pady=(0, 5),
         )
-        ref.all_files_latest_only_var = tk.BooleanVar(ref, value=False)
+        ref.all_files_latest_only_var = tk.BooleanVar(ref, value=True)
         ttk.Checkbutton(
             filter_options_frame,
             text="Show only latest version of each file",
@@ -427,9 +474,8 @@ class CreatorsMaintab:
             columns=columns,
             show="headings",
         )
-        
-        treeview.config(style="Small.Treeview.Heading")
-        treeview.config(style="Small.Treeview")
+
+        treeview.config(style="AllFiles.Treeview")
         treeview.tag_configure(
             "ssot",
             background="#1f4d2e",
@@ -440,12 +486,15 @@ class CreatorsMaintab:
             background="#f2d675",
             foreground="#111111",
         )
-        
-        treeview.column("Status", width=100, stretch=False)
+
+        treeview.column("Project", width=80, stretch=False)
+        treeview.column("Type", width=120, stretch=False)
+        treeview.column("Status", width=60, stretch=False)
         treeview.column("Details", width=220, stretch=True)
-        treeview.column("Checklist", width=100, stretch=False)
-        treeview.column("UA", width=95, stretch=False)
+        treeview.column("Checklist", width=70, stretch=False)
+        treeview.column("UA", width=70, stretch=False)
         treeview.column("Version", width=60, stretch=False)
+
         for column in columns:
             treeview.heading(
                 column,
@@ -456,15 +505,20 @@ class CreatorsMaintab:
             )
             treeview.column(column, anchor="w")
 
-        v_scrollbar = ttk.Scrollbar(ref.locks_frame, orient=tk.VERTICAL, command=treeview.yview)
-        
+        v_scrollbar = ttk.Scrollbar(
+            ref.locks_frame, orient=tk.VERTICAL, command=treeview.yview
+        )
+
         treeview.configure(yscrollcommand=v_scrollbar.set)
-        treeview.pack(side='left', fill='both', expand=True, anchor='w')
-        v_scrollbar.pack(side='right', fill='y')
-        
+        treeview.pack(side="left", fill="both", expand=True, anchor="w")
+        v_scrollbar.pack(side="right", fill="y")
+
         ref.locks_treeview = treeview
         ref.all_files_item_ids = []
         ref.all_files_detached_item_ids = set()
+        ref.recent_files_detached_item_ids = set()
+        ref.recent_files_item_ids = []
+        Filters.bind_checklist_tooltip(ref, treeview)
         ref.all_files_filter_var.trace_add(
             "write",
             lambda *_: Filters.filter_all_files_treeview(ref),
@@ -473,7 +527,7 @@ class CreatorsMaintab:
             "write",
             lambda *_: Filters.filter_all_files_treeview(ref),
         )
-    
+
     @staticmethod
     def create_file_text_table(parent, ref, columns, column_weights):
         scroll_frame = ttk.Frame(parent, style="CurrentFiles.TFrame")
@@ -510,8 +564,8 @@ class CreatorsMaintab:
                 text=column,
                 font=ref.treeview_heading_font_small,
                 style="CurrentFiles.TLabel",
-            ).grid(row=0, column=index, sticky='w', padx=(5, 8), pady=(8, 2))
-        
+            ).grid(row=0, column=index, sticky="w", padx=(5, 8), pady=(8, 2))
+
         return table
 
     @staticmethod
@@ -524,7 +578,7 @@ class CreatorsMaintab:
             (1, 1),
         )
         ref.current_files_table_next_row = 1
-    
+
     @staticmethod
     def create_recent_files_treeview(ref):
         columns = ("File", "Artist", "Date", "Status")
@@ -534,11 +588,17 @@ class CreatorsMaintab:
             show="headings",
             selectmode="browse",
             height=8,
+            style="RecentFiles.Treeview",
         )
-        treeview.column("Status", width=70, minwidth=60, stretch=False)
-        treeview.column("Date", width=100, minwidth=90, stretch=True)
-        treeview.column("Artist", width=85, minwidth=70, stretch=False)
-        treeview.column("File", width=220, minwidth=180, stretch=True)
+        treeview.tag_configure(
+            "own_recent_file",
+            background="#082f4f",
+            foreground="#ffffff",
+        )
+        treeview.column("Status", width=60, stretch=False)
+        treeview.column("Date", width=80, stretch=True)
+        treeview.column("Artist", width=110, minwidth=70, stretch=False)
+        treeview.column("File", width=240, minwidth=180, stretch=True)
         for column in columns:
             treeview.heading(
                 column,
@@ -558,8 +618,7 @@ class CreatorsMaintab:
             command=treeview.yview,
         )
         treeview.configure(yscrollcommand=v_scrollbar.set)
-        treeview.pack(side='left', fill='x', expand=True, anchor='w')
-        v_scrollbar.pack(side='right', fill='y')
+        treeview.pack(side="left", fill="both", expand=True, anchor="w")
+        v_scrollbar.pack(side="right", fill="y")
 
         ref.recent_files_treeview = treeview
-        

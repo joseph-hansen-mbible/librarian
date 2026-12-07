@@ -6,6 +6,7 @@ import uuid
 
 from methods.CreatorsProjectApprovals import CreatorsProjectApprovals
 from methods.CreatorsProjectDetails import CreatorsProjectDetails
+from methods.ProjectReports import ProjectReports
 from methods.ProjectStructureDialogs import ProjectStructureDialogs
 from objects.Project import Project, Status
 
@@ -68,6 +69,27 @@ class CreatorsProjects:
             text="Selecting a status requests two approvals.",
         ).pack(side="left", padx=8)
         project_details_code = ttk.Label(project_details_frame, anchor="w")
+        project_files_frame = ttk.Frame(project_details_frame)
+        project_script_button = ttk.Button(
+            project_files_frame,
+            text="Open Script",
+            state="disabled",
+            command=lambda: CreatorsProjectDetails.open_project_file(
+                ref,
+                "script_path",
+            ),
+        )
+        project_storyboard_button = ttk.Button(
+            project_files_frame,
+            text="Open Storyboard",
+            state="disabled",
+            command=lambda: CreatorsProjectDetails.open_project_file(
+                ref,
+                "storyboard_path",
+            ),
+        )
+        project_script_button.pack(side="left", padx=(0, 5))
+        project_storyboard_button.pack(side="left")
         project_details_directory_path = ttk.Label(
             project_details_frame,
             wraplength=700,
@@ -101,17 +123,24 @@ class CreatorsProjects:
             padx=5,
             pady=3,
         )
+        project_files_frame.grid(
+            row=4,
+            column=0,
+            sticky="w",
+            padx=5,
+            pady=3,
+        )
 
         structure_frame = ttk.Frame(project_details_frame)
         structure_frame.grid(
-            row=4,
+            row=5,
             column=0,
             sticky="nsew",
             padx=5,
             pady=5,
         )
         project_details_frame.grid_columnconfigure(0, weight=1)
-        project_details_frame.grid_rowconfigure(4, weight=1)
+        project_details_frame.grid_rowconfigure(5, weight=1)
         structure_widgets = {}
         structure_titles = ("Characters", "Levels", "Shots", "Props", "Settings")
         for column in range(3):
@@ -141,7 +170,7 @@ class CreatorsProjects:
 
         project_structure_status_label = ttk.Label(project_details_frame, text="")
         project_structure_status_label.grid(
-            row=5,
+            row=6,
             column=0,
             sticky="ew",
             padx=5,
@@ -149,7 +178,7 @@ class CreatorsProjects:
         )
         project_structure_buttons = ttk.Frame(project_details_frame)
         project_structure_buttons.grid(
-            row=6,
+            row=7,
             column=0,
             sticky="ew",
             padx=5,
@@ -169,6 +198,22 @@ class CreatorsProjects:
             state="disabled",
         )
 
+        project_report_frame = ttk.Frame(project_details_frame)
+        project_report_frame.grid(
+            row=8,
+            column=0,
+            sticky="e",
+            padx=5,
+            pady=(0, 5),
+        )
+        project_report_button = ttk.Button(
+            project_report_frame,
+            text="Export Status Report (CSV)",
+            command=lambda: ProjectReports.export_selected_project_csv(ref),
+            state="disabled",
+        )
+        project_report_button.pack(side="right")
+
         ref.new_project_button = new_project_button
         ref.projects_tab = projects_tab
         ref.projects_frame = projects_frame
@@ -177,11 +222,14 @@ class CreatorsProjects:
         ref.project_details_status = project_details_status
         ref.project_details_directory_path = project_details_directory_path
         ref.project_details_code = project_details_code
+        ref.project_script_button = project_script_button
+        ref.project_storyboard_button = project_storyboard_button
         ref.project_status_var = project_status_var
         ref.project_status_menu = project_details_status
         ref.project_structure_status_label = project_structure_status_label
         ref.project_structure_button = project_structure_button
         ref.project_structure_discard_button = project_structure_discard_button
+        ref.project_report_button = project_report_button
         ref.project_structure_frames = {
             structure_widgets[title][0]: title for title in structure_titles
         }
@@ -230,9 +278,7 @@ class CreatorsProjects:
         def update_folder_preview(*_args):
             name = name_var.get().strip()
             if name and network_root:
-                folder_preview_var.set(
-                    str(Path(network_root).expanduser() / name)
-                )
+                folder_preview_var.set(str(Path(network_root).expanduser() / name))
             elif network_root:
                 folder_preview_var.set(network_root)
             else:
@@ -412,10 +458,8 @@ class CreatorsProjects:
             if not ref.selected_who:
                 raise ValueError("Select Who Am I before creating a project.")
             repository = getattr(ref, "git_repository", None)
-            if repository is None and (
-                not ref.database_connected or ref.database is None
-            ):
-                raise ConnectionError("The database is not connected.")
+            if repository is None:
+                raise ConnectionError("The Git metadata repository is not connected.")
 
             if project_directory.exists():
                 if not project_directory.is_dir():
@@ -428,33 +472,21 @@ class CreatorsProjects:
                 project_directory.mkdir()
                 created_directory = True
 
-            if repository is not None:
-                repository.transact_create_project(
-                    str(uuid.uuid4()),
-                    project.id,
-                    project.name,
-                    project.directory_path,
-                    {
-                        "scenes": project.scenes,
-                        "characters": project.characters,
-                        "props": project.props,
-                        "status": project.status.value,
-                        "project_code": project.project_code,
-                    },
-                )
-            else:
-                from workers import core
-
-                worker = core.FossaWorker(
-                    core.LFRoles.DB_ACCESS,
-                    ref.get_worker_network_base_path(),
-                    ref.selected_who,
-                    ref.database,
-                )
-                try:
-                    worker.SyncProject(project)
-                finally:
-                    worker.Destroy()
+            repository.transact_create_project(
+                str(uuid.uuid4()),
+                project.id,
+                project.name,
+                project.directory_path,
+                {
+                    "scenes": project.scenes,
+                    "characters": project.characters,
+                    "props": project.props,
+                    "status": project.status.value,
+                    "project_code": project.project_code,
+                    "script_path": project.script_path,
+                    "storyboard_path": project.storyboard_path,
+                },
+            )
         except (OSError, ValueError, RuntimeError, ConnectionError) as error:
             error_message = str(error)
             if created_directory:
@@ -473,10 +505,4 @@ class CreatorsProjects:
             return
 
         dialog.destroy()
-        refresh = getattr(ref, "refresh_git_state", None)
-        if refresh is not None:
-            refresh()
-        else:
-            from methods.Helpers import FossaUpdateProjects
-
-            FossaUpdateProjects(ref, schedule=False)
+        ref.refresh_git_state()

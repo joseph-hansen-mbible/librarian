@@ -59,6 +59,30 @@ def _read_artist():
     return artist.strip() if isinstance(artist, str) else ""
 
 
+def _is_local_copy(filepath):
+    preferences_path = fossa_app_data_path() / "prefs.json"
+    try:
+        with preferences_path.open("r", encoding="utf-8") as file:
+            preferences = json.load(file)
+    except FileNotFoundError:
+        return False
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"Fossa: cannot read network folder setting: {error}", file=sys.stderr)
+        return False
+    if not isinstance(preferences, dict):
+        return False
+    network_root = preferences.get("network_base_path")
+    if not isinstance(network_root, str) or not network_root.strip():
+        return False
+    try:
+        path = Path(filepath).expanduser().resolve()
+        root = Path(network_root).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"Fossa: cannot resolve local copy path: {error}", file=sys.stderr)
+        return False
+    return not path.is_relative_to(root)
+
+
 def _powersave_checkout_state():
     return STATE["checkout"]
 
@@ -941,15 +965,15 @@ def _queue_power_save_increment(target_filepath):
         or STATE["increment_request"]
     ):
         return False
-    expected_target = next_increment_path(source)
-    if not expected_target:
-        return False
     try:
         target = str(Path(target_filepath).expanduser().resolve())
-        expected = str(Path(expected_target).expanduser().resolve())
+        normalized_source = str(Path(source).expanduser().resolve())
     except (OSError, RuntimeError):
         return False
-    if target != expected or not Path(target).is_file():
+    if (
+        not is_increment_target(normalized_source, target)
+        or not Path(target).is_file()
+    ):
         return False
 
     checklist = _current_checklist()
@@ -990,6 +1014,38 @@ def _save_post(_unused):
     filepath = _current_filepath()
     if filepath and filepath != STATE["filepath"]:
         if _queue_power_save_increment(filepath):
+            return
+        if _is_local_copy(filepath):
+            source = STATE["filepath"]
+            if source and STATE["checkout"] in {
+                "checked_out",
+                "increment_save_failed",
+            }:
+                try:
+                    request_id = _queue_checkin(
+                        source,
+                        _current_checklist(),
+                        _current_notes(),
+                    )
+                    if not request_id:
+                        raise RuntimeError("no check-in request was created")
+                except (
+                    OSError,
+                    RuntimeError,
+                    sqlite3.Error,
+                    TypeError,
+                    ValueError,
+                ) as error:
+                    STATE["sync_error"] = (
+                        "The local copy was saved, but Fossa could not check in "
+                        f"{Path(source).name}: {error}"
+                    )
+                    print(STATE["sync_error"], file=sys.stderr)
+                else:
+                    STATE["sync_error"] = ""
+            STATE["filepath"] = filepath
+            STATE["checkout"] = "not_connected"
+            STATE["checkout_started_at"] = 0.0
             return
     if filepath and filepath == STATE["filepath"]:
         _queue_file_metadata()

@@ -31,6 +31,19 @@ class GitMetadataRepository:
     OPERATION_ID_TRAILER = "Fossa-Operation-ID:"
     OPERATION_RESULT_TRAILER = "Fossa-Operation-Result:"
     SCHEMA_VERSION = 1
+    LEGACY_SSOT_PROMOTION_FIELDS = {
+        "ssot_promotion_requested": "unlock_requested",
+        "ssot_promotion_request_id": "unlock_request_id",
+        "ssot_promotion_requested_by": "unlock_requested_by",
+        "ssot_promotion_requested_at": "unlock_requested_at",
+        "ssot_promotion_approval_names": "unlock_approval_names",
+        "ssot_promotion_rejection_names": "unlock_rejection_names",
+        "ssot_promotion_approvals": "unlock_approvals",
+        "ssot_promotion_ready": "unlock_ssot_ready",
+        "ssot_promotion_history": "ssot_unlock_history",
+        "ssot_promotion_approval_log": "unlock_approval_log",
+        "ssot_promotion_rejection_log": "unlock_rejection_log",
+    }
 
     @classmethod
     def connect(
@@ -215,9 +228,7 @@ class GitMetadataRepository:
         )
         if check and result.returncode:
             detail = result.stderr.strip() or result.stdout.strip()
-            raise GitMetadataError(
-                f"Git command failed ({arguments[0]}): {detail}"
-            )
+            raise GitMetadataError(f"Git command failed ({arguments[0]}): {detail}")
         return result
 
     def _validate_working_tree(self):
@@ -268,9 +279,7 @@ class GitMetadataRepository:
         try:
             state = json.loads(contents)
         except json.JSONDecodeError as error:
-            raise GitMetadataError(
-                f"Metadata file is invalid JSON: {error}"
-            ) from error
+            raise GitMetadataError(f"Metadata file is invalid JSON: {error}") from error
         if not isinstance(state, dict):
             raise GitMetadataError("Metadata state must be a JSON object")
         version = state.get("schema_version", self.SCHEMA_VERSION)
@@ -279,9 +288,21 @@ class GitMetadataRepository:
             or isinstance(version, bool)
             or version != self.SCHEMA_VERSION
         ):
-            raise GitMetadataError(
-                f"Unsupported metadata schema version: {version!r}"
-            )
+            raise GitMetadataError(f"Unsupported metadata schema version: {version!r}")
+        return self._normalize_legacy_ssot_promotion_fields(state)
+
+    @classmethod
+    def _normalize_legacy_ssot_promotion_fields(cls, state):
+        files = state.get("files", {})
+        if not isinstance(files, dict):
+            return state
+        for metadata in files.values():
+            if not isinstance(metadata, dict):
+                continue
+            for current_name, legacy_name in cls.LEGACY_SSOT_PROMOTION_FIELDS.items():
+                if current_name not in metadata and legacy_name in metadata:
+                    metadata[current_name] = metadata[legacy_name]
+                metadata.pop(legacy_name, None)
         return state
 
     def read(self):
@@ -352,9 +373,8 @@ class GitMetadataRepository:
 
     def transact(self, operation_id, mutation):
         operation_id = str(operation_id).strip()
-        if (
-            not operation_id
-            or any(ord(character) < 32 or ord(character) == 127 for character in operation_id)
+        if not operation_id or any(
+            ord(character) < 32 or ord(character) == 127 for character in operation_id
         ):
             raise ValueError("Operation ID must be a non-empty single line")
         if not callable(mutation):
@@ -459,6 +479,32 @@ class GitMetadataRepository:
             f"Metadata changed during all {self.max_retries} retry attempts"
         )
 
+    def transact_publish_fossa_version(
+        self,
+        operation_id,
+        artist,
+        version,
+    ):
+        artist = str(artist).strip()
+        if not artist:
+            raise ValueError("Artist must not be empty")
+        if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
+            raise ValueError("Fossa version must be a positive integer")
+
+        def publish(state):
+            artists = state.setdefault("artists", {})
+            if not isinstance(artists, dict):
+                raise GitMetadataError("Artists state must be a JSON object")
+            artist_state = artists.setdefault(artist, {})
+            if not isinstance(artist_state, dict):
+                raise GitMetadataError(
+                    f"Artist state for {artist!r} must be a JSON object"
+                )
+            artist_state["fossa_version"] = version
+            return True
+
+        return self.transact(operation_id, publish)
+
     def transact_checkout(
         self,
         operation_id,
@@ -491,6 +537,18 @@ class GitMetadataRepository:
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
+            files = state.setdefault("files", {})
+            if not isinstance(files, dict):
+                raise GitMetadataError("Files state must be a JSON object")
+            file_metadata = files.get(filepath, {})
+            if not isinstance(file_metadata, dict):
+                raise GitMetadataError(
+                    f"Metadata for {filepath!r} must be a JSON object"
+                )
+            if str(file_metadata.get("status", "")).casefold() == "ssot":
+                raise GitMetadataConflict(
+                    "SSOT files cannot be checked out as the main Blender file"
+                )
             for other_artist, artist_state in artists.items():
                 if (
                     other_artist != artist
@@ -512,9 +570,6 @@ class GitMetadataRepository:
                     f"{artist!r} already has {current_file!r} checked out"
                 )
             if initial_metadata:
-                files = state.setdefault("files", {})
-                if not isinstance(files, dict):
-                    raise GitMetadataError("Files state must be a JSON object")
                 file_metadata = files.setdefault(filepath, {})
                 if not isinstance(file_metadata, dict):
                     raise GitMetadataError(
@@ -608,6 +663,51 @@ class GitMetadataRepository:
             return True
 
         return self.transact(operation_id, register)
+
+    def transact_cleanup_deleted_files(self, operation_id, filepaths):
+        if not isinstance(filepaths, list):
+            raise ValueError("Deleted file paths must be a list")
+        normalized_paths = list(
+            dict.fromkeys(
+                filepath.strip()
+                for filepath in filepaths
+                if isinstance(filepath, str) and filepath.strip()
+            )
+        )
+
+        def cleanup(state):
+            files = state.setdefault("files", {})
+            artists = state.setdefault("artists", {})
+            if not isinstance(files, dict) or not isinstance(artists, dict):
+                raise GitMetadataError("Files and artists must be JSON objects")
+            removed = 0
+            for filepath in normalized_paths:
+                if any(
+                    isinstance(artist_state, dict)
+                    and artist_state.get("current_file") == filepath
+                    for artist_state in artists.values()
+                ):
+                    continue
+
+                changed = filepath in files
+                files.pop(filepath, None)
+                for artist_state in artists.values():
+                    if not isinstance(artist_state, dict):
+                        continue
+                    recent_files = artist_state.get("recent_files")
+                    if isinstance(recent_files, list):
+                        filtered = [
+                            recent for recent in recent_files if recent != filepath
+                        ]
+                        changed = changed or len(filtered) != len(recent_files)
+                        artist_state["recent_files"] = filtered
+                    timestamps = artist_state.get("recent_file_opened_at")
+                    if isinstance(timestamps, dict):
+                        changed = timestamps.pop(filepath, None) is not None or changed
+                removed += int(changed)
+            return removed
+
+        return self.transact(operation_id, cleanup)
 
     def transact_register_missing_incrementals(self, operation_id, entries):
         if not isinstance(entries, list):
@@ -814,9 +914,7 @@ class GitMetadataRepository:
                 )
             releases = state.setdefault("checkout_releases", [])
             if not isinstance(releases, list):
-                raise GitMetadataError(
-                    "Checkout release history must be a JSON array"
-                )
+                raise GitMetadataError("Checkout release history must be a JSON array")
             releases.append(
                 {
                     "owner": owner,
@@ -945,7 +1043,7 @@ class GitMetadataRepository:
             raise ValueError("Could not derive an SSOT Blender filename")
         return str(source.with_name(name))
 
-    def transact_request_ssot_unlock(self, operation_id, artist, filepath):
+    def transact_request_ssot_promotion(self, operation_id, artist, filepath):
         artist = str(artist).strip()
         filepath = str(filepath).strip()
         if not artist or not filepath:
@@ -960,54 +1058,59 @@ class GitMetadataRepository:
                     "Artists and files metadata must be JSON objects"
                 )
             if any(
-                owner != artist
-                and isinstance(artist_state, dict)
+                isinstance(artist_state, dict)
                 and artist_state.get("current_file") == filepath
-                for owner, artist_state in artists.items()
+                for artist_state in artists.values()
             ):
                 raise GitMetadataConflict(
-                    "Another artist currently has this Blender file checked out"
+                    "Check in this Blender file before requesting SSOT approval"
                 )
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
             checklist = file_metadata.get("checklist", {})
             if not isinstance(checklist, dict) or not checklist:
-                raise GitMetadataConflict(
-                    "This Blender file has no SSOT checklist"
-                )
+                raise GitMetadataConflict("This Blender file has no SSOT checklist")
             if any(value is not True for value in checklist.values()):
                 raise GitMetadataConflict("The SSOT checklist must be complete")
             if str(file_metadata.get("status", "wip")).casefold() == "ssot":
                 raise GitMetadataConflict("This Blender file is already SSOT")
-            if file_metadata.get("unlock_requested") or file_metadata.get(
+            if file_metadata.get("ssot_promotion_ready"):
+                raise GitMetadataConflict(
+                    "This Blender file has already been promoted to SSOT"
+                )
+            if file_metadata.get("ssot_promotion_requested") or file_metadata.get(
                 "ssot_promotion_pending"
             ):
                 raise GitMetadataConflict(
-                    "An SSOT transition is already pending for this file"
+                    "An SSOT promotion is already pending for this file"
                 )
-            history = file_metadata.setdefault("ssot_unlock_history", [])
+            history = file_metadata.setdefault("ssot_promotion_history", [])
             if not isinstance(history, list):
-                raise GitMetadataError(
-                    "SSOT unlock history must be a JSON array"
-                )
-            approval_log = file_metadata.setdefault("unlock_approval_log", [])
-            rejection_log = file_metadata.setdefault("unlock_rejection_log", [])
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
+            approval_log = file_metadata.setdefault(
+                "ssot_promotion_approval_log",
+                [],
+            )
+            rejection_log = file_metadata.setdefault(
+                "ssot_promotion_rejection_log",
+                [],
+            )
             if not isinstance(approval_log, list) or not isinstance(
                 rejection_log,
                 list,
             ):
                 raise GitMetadataError(
-                    "SSOT approval and rejection logs must be JSON arrays"
+                    "SSOT promotion approval and rejection logs must be JSON arrays"
                 )
-            file_metadata["unlock_requested"] = True
-            file_metadata["unlock_request_id"] = operation_id
-            file_metadata["unlock_requested_by"] = artist
-            file_metadata["unlock_requested_at"] = requested_at
-            file_metadata["unlock_approval_names"] = []
-            file_metadata["unlock_rejection_names"] = []
-            file_metadata["unlock_approvals"] = 0
-            file_metadata["unlock_ssot_ready"] = False
+            file_metadata["ssot_promotion_requested"] = True
+            file_metadata["ssot_promotion_request_id"] = operation_id
+            file_metadata["ssot_promotion_requested_by"] = artist
+            file_metadata["ssot_promotion_requested_at"] = requested_at
+            file_metadata["ssot_promotion_approval_names"] = []
+            file_metadata["ssot_promotion_rejection_names"] = []
+            file_metadata["ssot_promotion_approvals"] = 0
+            file_metadata["ssot_promotion_ready"] = False
             history.append(
                 {
                     "request_id": operation_id,
@@ -1022,7 +1125,49 @@ class GitMetadataRepository:
 
         return self.transact(operation_id, request)
 
-    def transact_approve_ssot_unlock(
+    def transact_withdraw_ssot_promotion(self, operation_id, artist, filepath):
+        artist = str(artist).strip()
+        filepath = str(filepath).strip()
+        if not artist or not filepath:
+            raise ValueError("Artist and filepath must not be empty")
+        withdrawn_at = datetime.now(timezone.utc).isoformat()
+
+        def withdraw(state):
+            files = state.setdefault("files", {})
+            if not isinstance(files, dict):
+                raise GitMetadataError("Files metadata must be a JSON object")
+            file_metadata = files.get(filepath)
+            if not isinstance(file_metadata, dict):
+                raise GitMetadataConflict("Unknown Blender file")
+            if not file_metadata.get("ssot_promotion_requested"):
+                raise GitMetadataConflict("No SSOT promotion has been requested")
+            if file_metadata.get("ssot_promotion_requested_by") != artist:
+                raise GitMetadataConflict(
+                    "Only the requester can withdraw this SSOT promotion"
+                )
+            history = file_metadata.get("ssot_promotion_history")
+            if not isinstance(history, list):
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
+            request_id = file_metadata.get("ssot_promotion_request_id")
+            request_record = next(
+                (
+                    item
+                    for item in history
+                    if isinstance(item, dict) and item.get("request_id") == request_id
+                ),
+                None,
+            )
+            if request_record is None:
+                raise GitMetadataError("SSOT promotion request history is missing")
+            request_record["status"] = "withdrawn"
+            request_record["withdrawn_by"] = artist
+            request_record["withdrawn_at"] = withdrawn_at
+            file_metadata["ssot_promotion_requested"] = False
+            return True
+
+        return self.transact(operation_id, withdraw)
+
+    def transact_approve_ssot_promotion(
         self,
         operation_id,
         filepath,
@@ -1041,35 +1186,44 @@ class GitMetadataRepository:
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
-            if not file_metadata.get("unlock_requested"):
-                raise GitMetadataConflict("No SSOT unlock has been requested")
-            requester = file_metadata.get("unlock_requested_by")
+            if not file_metadata.get("ssot_promotion_requested"):
+                raise GitMetadataConflict("No SSOT promotion has been requested")
+            requester = file_metadata.get("ssot_promotion_requested_by")
             if reviewer == requester:
                 raise GitMetadataConflict(
-                    "The requester cannot approve their own SSOT transition"
+                    "The requester cannot approve their own SSOT promotion"
                 )
-            approvals = file_metadata.setdefault("unlock_approval_names", [])
-            rejections = file_metadata.setdefault("unlock_rejection_names", [])
+            approvals = file_metadata.setdefault(
+                "ssot_promotion_approval_names",
+                [],
+            )
+            rejections = file_metadata.setdefault(
+                "ssot_promotion_rejection_names",
+                [],
+            )
             if not isinstance(approvals, list) or not isinstance(rejections, list):
                 raise GitMetadataError(
-                    "SSOT approvals and rejections must be JSON arrays"
+                    "SSOT promotion approvals and rejections must be JSON arrays"
                 )
             if reviewer in approvals:
                 raise GitMetadataConflict(
-                    f"{reviewer!r} has already approved this SSOT transition"
+                    f"{reviewer!r} has already approved this SSOT promotion"
                 )
             if reviewer in rejections:
                 raise GitMetadataConflict(
-                    f"{reviewer!r} has already rejected this SSOT transition"
+                    f"{reviewer!r} has already rejected this SSOT promotion"
                 )
             if any(not isinstance(name, str) for name in approvals + rejections):
-                raise GitMetadataError(
-                    "SSOT reviewer names must be text"
-                )
+                raise GitMetadataError("SSOT promotion reviewer names must be text")
             approvals.append(reviewer)
-            approval_log = file_metadata.setdefault("unlock_approval_log", [])
+            approval_log = file_metadata.setdefault(
+                "ssot_promotion_approval_log",
+                [],
+            )
             if not isinstance(approval_log, list):
-                raise GitMetadataError("SSOT approval log must be a JSON array")
+                raise GitMetadataError(
+                    "SSOT promotion approval log must be a JSON array"
+                )
             approval_log.append(
                 {
                     "reviewer": reviewer,
@@ -1077,22 +1231,21 @@ class GitMetadataRepository:
                     "timestamp": decided_at,
                 }
             )
-            file_metadata["unlock_approvals"] = len(approvals)
-            history = file_metadata.get("ssot_unlock_history")
-            request_id = file_metadata.get("unlock_request_id")
+            file_metadata["ssot_promotion_approvals"] = len(approvals)
+            history = file_metadata.get("ssot_promotion_history")
+            request_id = file_metadata.get("ssot_promotion_request_id")
             if not isinstance(history, list):
-                raise GitMetadataError("SSOT unlock history must be a JSON array")
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
             request_record = next(
                 (
                     item
                     for item in history
-                    if isinstance(item, dict)
-                    and item.get("request_id") == request_id
+                    if isinstance(item, dict) and item.get("request_id") == request_id
                 ),
                 None,
             )
             if request_record is None:
-                raise GitMetadataError("SSOT unlock request history is missing")
+                raise GitMetadataError("SSOT promotion request history is missing")
             request_record["approvals"] = list(approvals)
             promotion = None
             if len(approvals) >= 2:
@@ -1109,7 +1262,7 @@ class GitMetadataRepository:
                     "approved_at": decided_at,
                 }
                 file_metadata["ssot_promotion_pending"] = promotion
-                file_metadata["unlock_requested"] = False
+                file_metadata["ssot_promotion_requested"] = False
                 request_record["status"] = "approved"
                 request_record["target_filepath"] = target_filepath
                 request_record["approved_by"] = reviewer
@@ -1121,7 +1274,7 @@ class GitMetadataRepository:
 
         return self.transact(operation_id, approve)
 
-    def transact_reject_ssot_unlock(
+    def transact_reject_ssot_promotion(
         self,
         operation_id,
         filepath,
@@ -1140,17 +1293,23 @@ class GitMetadataRepository:
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
-            if not file_metadata.get("unlock_requested"):
-                raise GitMetadataConflict("No SSOT unlock has been requested")
-            if reviewer == file_metadata.get("unlock_requested_by"):
+            if not file_metadata.get("ssot_promotion_requested"):
+                raise GitMetadataConflict("No SSOT promotion has been requested")
+            if reviewer == file_metadata.get("ssot_promotion_requested_by"):
                 raise GitMetadataConflict(
-                    "The requester cannot reject their own SSOT transition"
+                    "The requester cannot reject their own SSOT promotion"
                 )
-            approvals = file_metadata.setdefault("unlock_approval_names", [])
-            rejections = file_metadata.setdefault("unlock_rejection_names", [])
+            approvals = file_metadata.setdefault(
+                "ssot_promotion_approval_names",
+                [],
+            )
+            rejections = file_metadata.setdefault(
+                "ssot_promotion_rejection_names",
+                [],
+            )
             if not isinstance(approvals, list) or not isinstance(rejections, list):
                 raise GitMetadataError(
-                    "SSOT approvals and rejections must be JSON arrays"
+                    "SSOT promotion approvals and rejections must be JSON arrays"
                 )
             if reviewer in approvals:
                 raise GitMetadataConflict(
@@ -1161,9 +1320,14 @@ class GitMetadataRepository:
                     f"{reviewer!r} has already rejected this SSOT transition"
                 )
             rejections.append(reviewer)
-            rejection_log = file_metadata.setdefault("unlock_rejection_log", [])
+            rejection_log = file_metadata.setdefault(
+                "ssot_promotion_rejection_log",
+                [],
+            )
             if not isinstance(rejection_log, list):
-                raise GitMetadataError("SSOT rejection log must be a JSON array")
+                raise GitMetadataError(
+                    "SSOT promotion rejection log must be a JSON array"
+                )
             rejection_log.append(
                 {
                     "reviewer": reviewer,
@@ -1171,28 +1335,32 @@ class GitMetadataRepository:
                     "timestamp": decided_at,
                 }
             )
-            file_metadata["unlock_requested"] = False
-            history = file_metadata.get("ssot_unlock_history")
-            request_id = file_metadata.get("unlock_request_id")
+            file_metadata["ssot_promotion_requested"] = False
+            history = file_metadata.get("ssot_promotion_history")
+            request_id = file_metadata.get("ssot_promotion_request_id")
             if not isinstance(history, list):
-                raise GitMetadataError("SSOT unlock history must be a JSON array")
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
             request_record = next(
                 (
                     item
                     for item in history
-                    if isinstance(item, dict)
-                    and item.get("request_id") == request_id
+                    if isinstance(item, dict) and item.get("request_id") == request_id
                 ),
                 None,
             )
             if request_record is None:
-                raise GitMetadataError("SSOT unlock request history is missing")
+                raise GitMetadataError("SSOT promotion request history is missing")
             request_record["status"] = "rejected"
             request_record["rejections"] = list(rejections)
             request_record["rejected_at"] = decided_at
             return True
 
         return self.transact(operation_id, reject)
+
+    transact_request_ssot_unlock = transact_request_ssot_promotion
+    transact_withdraw_ssot_unlock = transact_withdraw_ssot_promotion
+    transact_approve_ssot_unlock = transact_approve_ssot_promotion
+    transact_reject_ssot_unlock = transact_reject_ssot_promotion
 
     def transact_complete_ssot_copy(
         self,
@@ -1205,9 +1373,7 @@ class GitMetadataRepository:
         target_filepath = str(target_filepath).strip()
         promotion_id = str(promotion_id).strip()
         if not source_filepath or not target_filepath or not promotion_id:
-            raise ValueError(
-                "Source, target, and promotion IDs must not be empty"
-            )
+            raise ValueError("Source, target, and promotion IDs must not be empty")
         completed_at = datetime.now(timezone.utc).isoformat()
 
         def complete(state):
@@ -1223,39 +1389,36 @@ class GitMetadataRepository:
                 or promotion.get("promotion_id") != promotion_id
                 or promotion.get("target_filepath") != target_filepath
             ):
-                raise GitMetadataConflict(
-                    "The pending SSOT promotion has changed"
-                )
+                raise GitMetadataConflict("The pending SSOT promotion has changed")
             if target_filepath in files:
                 raise GitMetadataConflict(
                     f"SSOT target {target_filepath!r} already has metadata"
                 )
             target_metadata = deepcopy(source_metadata)
             target_metadata["status"] = "ssot"
-            target_metadata["unlock_requested"] = False
-            target_metadata["unlock_ssot_ready"] = False
+            target_metadata["ssot_promotion_requested"] = False
+            target_metadata["ssot_promotion_ready"] = False
             target_metadata.pop("ssot_promotion_pending", None)
             files[target_filepath] = target_metadata
-            source_metadata["unlock_ssot_ready"] = True
+            source_metadata["ssot_promotion_ready"] = True
             source_metadata.pop("ssot_promotion_pending", None)
-            unlock_history = source_metadata.get("ssot_unlock_history")
-            request_id = source_metadata.get("unlock_request_id")
-            if not isinstance(unlock_history, list):
-                raise GitMetadataError("SSOT unlock history must be a JSON array")
+            promotion_history = source_metadata.get("ssot_promotion_history")
+            request_id = source_metadata.get("ssot_promotion_request_id")
+            if not isinstance(promotion_history, list):
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
             request_record = next(
                 (
                     item
-                    for item in unlock_history
-                    if isinstance(item, dict)
-                    and item.get("request_id") == request_id
+                    for item in promotion_history
+                    if isinstance(item, dict) and item.get("request_id") == request_id
                 ),
                 None,
             )
             if request_record is None:
-                raise GitMetadataError("SSOT unlock request history is missing")
+                raise GitMetadataError("SSOT promotion request history is missing")
             request_record["status"] = "completed"
             request_record["completed_at"] = completed_at
-            target_metadata["ssot_unlock_history"] = deepcopy(unlock_history)
+            target_metadata["ssot_promotion_history"] = deepcopy(promotion_history)
             history = state.setdefault("ssot_promotions", [])
             if not isinstance(history, list):
                 raise GitMetadataError("SSOT promotion history must be a JSON array")
@@ -1263,7 +1426,10 @@ class GitMetadataRepository:
                 {
                     "source_filepath": source_filepath,
                     "target_filepath": target_filepath,
-                    "requested_by": source_metadata.get("unlock_requested_by", ""),
+                    "requested_by": source_metadata.get(
+                        "ssot_promotion_requested_by",
+                        "",
+                    ),
                     "approved_by": promotion.get("approved_by", ""),
                     "completed_at": completed_at,
                 }
@@ -1282,9 +1448,7 @@ class GitMetadataRepository:
             raise GitMetadataConflict(f"Project {project_id!r} does not exist")
         request = project.get("pending_change")
         if not isinstance(request, dict) or request.get("status") != "pending":
-            raise GitMetadataConflict(
-                f"Project {project_id!r} has no pending change"
-            )
+            raise GitMetadataConflict(f"Project {project_id!r} has no pending change")
         return project, request
 
     @staticmethod
@@ -1305,9 +1469,7 @@ class GitMetadataRepository:
         name = str(name).strip()
         directory_path = str(directory_path).strip()
         if not project_id or not name or not directory_path:
-            raise ValueError(
-                "Project ID, name, and directory path must not be empty"
-            )
+            raise ValueError("Project ID, name, and directory path must not be empty")
         normalized_structure = self._normalize_project_structure(structure)
 
         def create(state):
@@ -1315,9 +1477,7 @@ class GitMetadataRepository:
             if not isinstance(projects, dict):
                 raise GitMetadataError("Projects state must be a JSON object")
             if project_id in projects:
-                raise GitMetadataConflict(
-                    f"Project {project_id!r} already exists"
-                )
+                raise GitMetadataConflict(f"Project {project_id!r} already exists")
             projects[project_id] = {
                 "name": name,
                 "directory_path": directory_path,
@@ -1343,9 +1503,7 @@ class GitMetadataRepository:
         request_id = str(request_id).strip()
         requester = str(requester).strip()
         if not project_id or not request_id or not requester:
-            raise ValueError(
-                "Project ID, request ID, and requester must not be empty"
-            )
+            raise ValueError("Project ID, request ID, and requester must not be empty")
         if (
             not isinstance(required_approvals, int)
             or isinstance(required_approvals, bool)
@@ -1353,9 +1511,7 @@ class GitMetadataRepository:
         ):
             raise ValueError("Required approvals must be a positive integer")
         normalized_base = self._normalize_project_structure(base_structure)
-        normalized_proposal = self._normalize_project_structure(
-            proposed_structure
-        )
+        normalized_proposal = self._normalize_project_structure(proposed_structure)
         requested_at = datetime.now(timezone.utc).isoformat()
 
         def submit(state):
@@ -1364,10 +1520,10 @@ class GitMetadataRepository:
                 raise GitMetadataError("Projects state must be a JSON object")
             project = projects.get(project_id)
             if not isinstance(project, dict):
-                raise GitMetadataConflict(
-                    f"Project {project_id!r} does not exist"
-                )
-            current_structure = project.get("structure")
+                raise GitMetadataConflict(f"Project {project_id!r} does not exist")
+            current_structure = self._normalize_project_structure(
+                project.get("structure")
+            )
             if current_structure != normalized_base:
                 raise GitMetadataConflict(
                     "Project changed since this proposal was prepared"
@@ -1380,16 +1536,12 @@ class GitMetadataRepository:
                 )
             history = project.setdefault("change_history", [])
             if not isinstance(history, list):
-                raise GitMetadataError(
-                    "Project change history must be a JSON array"
-                )
+                raise GitMetadataError("Project change history must be a JSON array")
             if any(
-                isinstance(change, dict)
-                and change.get("request_id") == request_id
+                isinstance(change, dict) and change.get("request_id") == request_id
                 for change in history
             ) or (
-                isinstance(pending, dict)
-                and pending.get("request_id") == request_id
+                isinstance(pending, dict) and pending.get("request_id") == request_id
             ):
                 raise GitMetadataConflict(
                     f"Project change request {request_id!r} already exists"
@@ -1461,18 +1613,20 @@ class GitMetadataRepository:
                 raise GitMetadataError(
                     "Project approval threshold must be a positive integer"
                 )
-            if (
-                required_approvals is not None
-                and threshold != required_approvals
-            ):
+            if required_approvals is not None and threshold != required_approvals:
                 raise GitMetadataConflict(
                     "Approval threshold does not match the pending request"
                 )
             approvals.append(reviewer)
             if len(approvals) >= threshold:
-                base_structure = request.get("base_structure")
+                base_structure = self._normalize_project_structure(
+                    request.get("base_structure")
+                )
                 proposed_structure = request.get("proposed_structure")
-                if project.get("structure") != base_structure:
+                current_structure = self._normalize_project_structure(
+                    project.get("structure")
+                )
+                if current_structure != base_structure:
                     raise GitMetadataConflict(
                         "Project changed while the proposal was pending"
                     )
@@ -1541,26 +1695,20 @@ class GitMetadataRepository:
         request_id = str(request_id).strip()
         requester = str(requester).strip()
         if not project_id or not request_id or not requester:
-            raise ValueError(
-                "Project ID, request ID, and requester must not be empty"
-            )
+            raise ValueError("Project ID, request ID, and requester must not be empty")
         withdrawn_at = datetime.now(timezone.utc).isoformat()
 
         def withdraw(state):
             project, pending = self._pending_project_change(state, project_id)
             if pending.get("request_id") != request_id:
-                raise GitMetadataConflict(
-                    "The pending project change has changed"
-                )
+                raise GitMetadataConflict("The pending project change has changed")
             if pending.get("requester") != requester:
                 raise GitMetadataConflict(
                     "Only the requester can withdraw project changes"
                 )
             history = project.setdefault("change_history", [])
             if not isinstance(history, list):
-                raise GitMetadataError(
-                    "Project change history must be a JSON array"
-                )
+                raise GitMetadataError("Project change history must be a JSON array")
             withdrawn = deepcopy(pending)
             withdrawn["status"] = "withdrawn"
             withdrawn["decided_at"] = withdrawn_at
@@ -1574,8 +1722,6 @@ class GitMetadataRepository:
     def _archive_project_change(project, request):
         history = project.setdefault("change_history", [])
         if not isinstance(history, list):
-            raise GitMetadataError(
-                "Project change history must be a JSON array"
-            )
+            raise GitMetadataError("Project change history must be a JSON array")
         history.append(deepcopy(request))
         project["pending_change"] = None

@@ -80,9 +80,7 @@ class Populators:
         try:
             status = Status(structure["status"])
         except ValueError as error:
-            raise ValueError(
-                f"Project {project_id!r} has an invalid status"
-            ) from error
+            raise ValueError(f"Project {project_id!r} has an invalid status") from error
         project = Project(
             name,
             status,
@@ -92,6 +90,8 @@ class Populators:
             props=structure.get("props", []),
             pending_change=pending,
             project_code=str(structure.get("project_code", "")),
+            script_path=structure["script_path"],
+            storyboard_path=structure["storyboard_path"],
         )
         project._id = str(project_id)
         return project
@@ -151,9 +151,8 @@ class Populators:
             project_name = metadata.get("project_name", "")
             if not project_name and isinstance(project_records, dict):
                 for record in project_records.values():
-                    if (
-                        isinstance(record, dict)
-                        and filepath.startswith(str(record.get("directory_path", "")))
+                    if isinstance(record, dict) and filepath.startswith(
+                        str(record.get("directory_path", ""))
                     ):
                         project_name = record.get("name", "")
                         break
@@ -173,13 +172,14 @@ class Populators:
                 else 0
             )
             checklist_total = len(checklist) if isinstance(checklist, dict) else 0
-            approval_names = metadata.get("unlock_approval_names", [])
+            approval_names = metadata.get("ssot_promotion_approval_names", [])
             if not isinstance(approval_names, list):
                 approval_names = []
-            approval_names = [
-                name for name in approval_names if isinstance(name, str)
-            ]
-            approval_count = metadata.get("unlock_approvals", len(approval_names))
+            approval_names = [name for name in approval_names if isinstance(name, str)]
+            approval_count = metadata.get(
+                "ssot_promotion_approvals",
+                len(approval_names),
+            )
             if not isinstance(approval_count, int) or isinstance(approval_count, bool):
                 approval_count = len(approval_names)
             action = metadata.get("action")
@@ -199,9 +199,9 @@ class Populators:
             file_status = str(metadata.get("status", "WIP")).upper()
             display_action = Populators.ACTION_DISPLAY_NAMES.get(action, action)
             approvals_visible = (
-                bool(metadata.get("unlock_requested"))
+                bool(metadata.get("ssot_promotion_requested"))
                 or isinstance(metadata.get("ssot_promotion_pending"), dict)
-                or bool(metadata.get("unlock_ssot_ready"))
+                or bool(metadata.get("ssot_promotion_ready"))
                 or file_status.casefold() == "ssot"
             )
             owner = checked_out.get(filepath, "")
@@ -215,15 +215,17 @@ class Populators:
                 ),
                 "version": version,
                 "checked_out_by": owner,
-                "unlock_requested": bool(metadata.get("unlock_requested", False)),
+                "ssot_promotion_requested": bool(
+                    metadata.get("ssot_promotion_requested", False)
+                ),
             }
             all_rows.append(
                 {
                     "filepath": filepath,
                     "metadata": row_metadata,
                     "values": (
-                        str(project_name or ""),
                         details,
+                        str(project_name or ""),
                         version,
                         display_action,
                         file_status,
@@ -241,18 +243,19 @@ class Populators:
                     "tags": (
                         ("ssot",)
                         if file_status == "SSOT"
-                        else ("checklist_complete",)
-                        if (
-                            checklist_total > 0
-                            and checklist_count == checklist_total
-                            and not metadata.get("unlock_requested")
-                            and not isinstance(
-                                metadata.get("ssot_promotion_pending"),
-                                dict,
+                        else (
+                            ("checklist_complete",)
+                            if (
+                                checklist_total > 0
+                                and checklist_count == checklist_total
+                                and not isinstance(
+                                    metadata.get("ssot_promotion_pending"),
+                                    dict,
+                                )
+                                and not metadata.get("ssot_promotion_ready")
                             )
-                            and not metadata.get("unlock_ssot_ready")
+                            else ()
                         )
-                        else ()
                     ),
                 }
             )
@@ -294,9 +297,7 @@ class Populators:
     def update_git_status_bar(ref):
         ref.database_connected = ref.repository is not None
         github_status = (
-            "Connected"
-            if ref.database_connected
-            else ref.git_status_var.get()
+            "Connected" if ref.database_connected else ref.git_status_var.get()
         )
         github_background = (
             Populators.STATUS_SUCCESS_BACKGROUND
@@ -382,7 +383,7 @@ class Populators:
         ref.who_listbox.delete(0, tk.END)
         for option in who.options:
             ref.who_listbox.insert(tk.END, option)
-    
+
     @staticmethod
     def clear_project_details(ref):
         ref.selected_project = None
@@ -394,6 +395,7 @@ class Populators:
         ref.project_structure_status_label.configure(text="")
         ref.project_structure_button.configure(state="disabled")
         ref.project_structure_discard_button.configure(state="disabled")
+        ref.project_report_button.configure(state="disabled")
         ref.project_structure_button.pack_forget()
         ref.project_structure_discard_button.pack_forget()
         for listbox in (
@@ -543,14 +545,18 @@ class Populators:
             ref.command_scene_optionbox,
             ref.command_scene_var,
             "Level",
-            [
-                f'{level["name"]} - {level["subtitle"]}'
-                if level.get("subtitle")
-                else level["name"]
-                for level in project.scenes
-            ]
-            if project is not None
-            else [],
+            (
+                [
+                    (
+                        f'{level["name"]} - {level["subtitle"]}'
+                        if level.get("subtitle")
+                        else level["name"]
+                    )
+                    for level in project.scenes
+                ]
+                if project is not None
+                else []
+            ),
         )
         Populators.populate_command_level_fields(ref)
 
@@ -674,7 +680,7 @@ class Populators:
                     padx=5,
                     before=ref.command_execute_button,
                 )
-    
+
     @staticmethod
     def populate_current_files_table(ref, rows=None):
         if rows is None:
@@ -684,23 +690,45 @@ class Populators:
             widget.destroy()
         ref.current_files_table_next_row = 1
 
+        selected_who = getattr(ref, "selected_who", None)
         for row in rows:
+            is_own_checkout = (
+                selected_who is not None and len(row) > 1 and row[1] == selected_who
+            )
+            value_style = (
+                "CurrentFilesOwnCheckout.TLabel"
+                if is_own_checkout
+                else "CurrentFilesValue.TLabel"
+            )
             for column, value in enumerate(row):
                 ttk.Label(
                     ref.current_files_table,
                     text=value,
-                    style="CurrentFilesValue.TLabel",
+                    style=value_style,
                 ).grid(
                     row=ref.current_files_table_next_row,
                     column=column,
-                    sticky='w',
+                    sticky="w",
                     padx=(5, 8),
                     pady=2,
                 )
             ref.current_files_table_next_row += 1
-    
+
     @staticmethod
     def populate_recent_files_treeview(ref, rows=None):
+        if rows is not None:
+            for r in rows:
+                t = r.get("values", [])
+                u = list(t)
+                u[2] = (
+                    datetime.strptime(u[2], "%Y-%m-%d %H:%M").strftime(
+                        "%b. %d %I:%M %p"
+                    )
+                    if u[2]
+                    else ""
+                )
+                r["values"] = tuple(u)
+
         treeview = ref.recent_files_treeview
         selection = treeview.selection()
         focused_item = treeview.focus()
@@ -710,28 +738,53 @@ class Populators:
             had_widget_focus = False
         else:
             had_widget_focus = widget_focus == treeview
+
+        if not hasattr(ref, "recent_files_item_ids"):
+            ref.recent_files_item_ids = []
+        if not hasattr(ref, "recent_files_detached_item_ids"):
+            ref.recent_files_detached_item_ids = set()
         ref.recent_file_paths = {}
         ref.recent_file_checkout_owners = {}
         ref.recent_file_metadata = {}
         visible_items = set()
+        selected_who = getattr(ref, "selected_who", None)
         for index, row in enumerate(rows or []):
             filepath = row["filepath"]
             values = row["values"]
+            tags = (
+                ("own_recent_file",)
+                if selected_who is not None
+                and len(values) > 1
+                and values[1] == selected_who
+                else ()
+            )
             item_id = hashlib.sha256(
                 f"{values[1]}\0{filepath}".encode("utf-8")
             ).hexdigest()
             if treeview.exists(item_id):
-                treeview.item(item_id, values=values)
+                treeview.item(item_id, values=values, tags=tags)
             else:
-                treeview.insert("", "end", iid=item_id, values=values)
+                treeview.insert(
+                    "",
+                    "end",
+                    iid=item_id,
+                    values=values,
+                    tags=tags,
+                )
             visible_items.add(item_id)
             ref.recent_file_paths[item_id] = filepath
             ref.recent_file_checkout_owners[item_id] = row["checked_out_by"]
             ref.recent_file_metadata[item_id] = row["metadata"]
             treeview.move(item_id, "", index)
+
         for item_id in treeview.get_children(""):
+            if item_id not in ref.recent_files_item_ids:
+                ref.recent_files_item_ids.append(item_id)
             if item_id not in visible_items:
                 treeview.delete(item_id)
+                if item_id in ref.recent_files_detached_item_ids:
+                    ref.recent_files_detached_item_ids.remove(item_id)
+
         if selection and selection[0] in visible_items:
             treeview.selection_set(selection)
         if focused_item in visible_items:
@@ -740,7 +793,7 @@ class Populators:
             treeview.yview_moveto(yview[0])
         if had_widget_focus:
             treeview.focus_set()
-    
+
     @staticmethod
     def populate_locks_treeview(ref, rows=None):
         treeview = ref.locks_treeview
@@ -801,7 +854,7 @@ class Populators:
                     treeview.delete(item_id)
                 ref.all_files_detached_item_ids.discard(item_id)
                 ref.all_files_item_ids.remove(item_id)
-        Filters.filter_all_files_treeview(ref)
+        Filters.sort_all_files_treeview(ref, "Details", False)
         selected_items = [
             item_id
             for item_id in ref.all_files_item_ids
@@ -825,14 +878,20 @@ class Populators:
 
     @staticmethod
     def update_status_bar(ref):
-        database_text = "Database connected" if ref.database_connected else "Connection failure"
+        database_text = (
+            "Database connected" if ref.database_connected else "Connection failure"
+        )
         database_background = (
             Populators.STATUS_SUCCESS_BACKGROUND
             if ref.database_connected
             else Populators.STATUS_ERROR_BACKGROUND
         )
-        
-        blender_text = "Fruitbat ready" if ref.blender_ready else "Set the path to Fruitbat executable in settings"
+
+        blender_text = (
+            "Fruitbat ready"
+            if ref.blender_ready
+            else "Set the path to Fruitbat executable in settings"
+        )
         blender_background = (
             Populators.STATUS_SUCCESS_BACKGROUND
             if ref.blender_ready
@@ -841,34 +900,38 @@ class Populators:
 
         if not hasattr(ref, "status_bar_database_connection"):
             ref.status_bar_database_connection = ttk.Label(
-                        ref.statusbar,
-                        text=database_text,
-                        font=ref.status_font,
-                        anchor='center',
-                        background=database_background,
-                        foreground="#ffffff"
-                    )
-            
-            ref.status_bar_database_connection.pack(side="left", fill="x", expand=True, padx="2")
-            
+                ref.statusbar,
+                text=database_text,
+                font=ref.status_font,
+                anchor="center",
+                background=database_background,
+                foreground="#ffffff",
+            )
+
+            ref.status_bar_database_connection.pack(
+                side="left", fill="x", expand=True, padx="2"
+            )
+
         else:
             ref.status_bar_database_connection.configure(
                 text=database_text,
                 background=database_background,
                 foreground="#ffffff",
             )
-        
+
         if not hasattr(ref, "status_bar_blender_connection"):
             ref.status_bar_blender_connection = ttk.Label(
                 ref.statusbar,
                 text=blender_text,
                 font=ref.status_font,
-                anchor='center',
+                anchor="center",
                 background=blender_background,
-                foreground="#ffffff"
+                foreground="#ffffff",
             )
-            ref.status_bar_blender_connection.pack(side="left", fill="x", expand=True, padx="2")
-        else: 
+            ref.status_bar_blender_connection.pack(
+                side="left", fill="x", expand=True, padx="2"
+            )
+        else:
             ref.status_bar_blender_connection.configure(
                 text=blender_text,
                 background=blender_background,

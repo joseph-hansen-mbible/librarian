@@ -1,0 +1,67 @@
+# Changelog
+
+## Fossa 2.4
+
+### Features
+
+- [x] Mechanism for local, non-prod copies. Ideally automatic, saving outside the shared drive is considered a local copy, not checked-in or checked-out, must not break incremental flow (see https://github.com/joseph-hansen-mbible/librarian/issues/2)
+- [x] Publish References.FOSSA_VERSION to each user's git metadata. If User A is on 240, and User B and User C are on 250, User A is locked out from Fossa until they update. Opening Fossa shows only "You must update to the latest version!" If only one user is ahead of other users, that's fine (testing)- but if two or more are ahead, must update.
+- [x] If it's not already open, open Pending Approvals window every morning at {time} - choosable between 7-9 AM. Probably need a time-zone selection in settings also.
+- [x] Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein
+- [x] Project Reports: CSV status report for characters, levels, shots, settings, and props. Prefer SSOT; otherwise choose the latest WIP version. Assets without files are Not Started.
+- [x] Can't request SSOT Approval if the WIP file is still open. If you do, you'll get a popup with a "Check-In and Request SSOT" action.  
+- [X] Font Selection in Appearance menu
+
+### UI Improvements
+
+#### General
+
+- [x] Clean up Tools menu, add Fixes and Diagnostics submenus
+- [x] On larger font sizes, approval popups are slightly too short, buttons are cut off
+
+#### All Files table
+
+- [x] Checklist tooltips: "Is it possible to do tooltips? It ’d be nice if when you hover over the “15/18” you could see a bullet list of the outstanding items"
+- [x] Project column is way too wide by default, make same default width as Status
+- [x] Moved Details column to first position
+- [x] On populate or update, sort by Details so versions are grouped together
+- [x] Increased row spacing
+- [x] Items in SSOT approval should also have yellow background until approved https://github.com/joseph-hansen-mbible/librarian/issues/7
+- [x] Default "Show only latest version of each file" on
+
+#### Currently Checked-Out table
+
+- [x] Highlight this user's checkout, if exists- dark blue background
+
+#### Recent Files table
+
+- [x] Highlight mine with dark blue background
+- [x] Fix note section height
+- [x] Increased row spacing
+- [x] Limit recent files to 8, sort by recently opened https://github.com/joseph-hansen-mbible/librarian/issues/9
+- [x] Prettify date
+- [X] Show Only Mine filter
+
+---
+
+## Fossa 2.3 (Dec 2)
+
+### Bugs
+
+- [x] PowerSaving works in Blender, but Fossa does NOT handle it correctly. Fossa only shows \_01, doesn't add the new \_02 or \_03 files, and, when someone closes the \_03 file, the \_01 checkout doesn't checkin. \_01 checkout never updates to \_02 or \_03. Major high-priority bug.
+- [x] Add a manual "Fix Missing Incrementals" tool to find existing numbered Blender files on the network share and register them in Fossa without changing active checkouts.
+
+### Features
+
+- [x] If any file remains checked out without a checkin by the same person for more than 12 hours, give them a popup: {file} has been checked out for more than 12 hours. Are you still working on this file? Yes/No
+
+### UI Improvements
+
+#### All Files table
+
+- [x] Add file notes over on right sidebar
+- [x] Color rows that are SSOT differently. dark green background
+- [x] Change checklist from "X/Y" to a percentage? Nobody likes this idea but me, roll it back. Add a checkbox to Appearance menu, default off, for Show Checklist As Percentages, so I can still have it how I like it
+- [x] Checkbox with filtering stuff: "Show only latest version of each file"
+- [x] Any files that have 100% checklist but haven't been SSOT requested, yellow background with black text
+- [x] Add a dropdown filter for Type under the search bar. These show up as eg "prop" for "work on a prop"- dropdown is visually more concise, but this doesn't change the actual type data. The Type column also visually needs to show more concise labels

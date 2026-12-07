@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 from uuid import uuid4
@@ -15,6 +16,54 @@ class GitStateMethods:
     CHECKOUT_REMINDER_AGE = timedelta(hours=12)
 
     @staticmethod
+    def fossa_update_required(state, current_version, current_artist=None):
+        if (
+            not isinstance(current_version, int)
+            or isinstance(current_version, bool)
+            or current_version <= 0
+        ):
+            raise ValueError("Fossa version must be a positive integer")
+        artists = state.get("artists", {})
+        if not isinstance(artists, dict):
+            raise GitMetadataError("Artists metadata must be a JSON object")
+        ahead = 0
+        for artist, artist_state in artists.items():
+            if not isinstance(artist_state, dict):
+                raise GitMetadataError(
+                    f"Artist state for {artist!r} must be a JSON object"
+                )
+            if "fossa_version" not in artist_state:
+                continue
+            version = artist_state["fossa_version"]
+            if not isinstance(version, int) or isinstance(version, bool):
+                raise GitMetadataError(
+                    f"Fossa version for {artist!r} must be an integer"
+                )
+            if artist != current_artist and version > current_version:
+                ahead += 1
+        return ahead >= 2
+
+    def _publish_fossa_version(self, state):
+        artist = self.selected_who
+        if not artist:
+            return
+        artists = state.setdefault("artists", {})
+        if not isinstance(artists, dict):
+            raise GitMetadataError("Artists metadata must be a JSON object")
+        artist_state = artists.get(artist, {})
+        if not isinstance(artist_state, dict):
+            raise GitMetadataError(f"Artist state for {artist!r} must be a JSON object")
+        version = self.FOSSA_VERSION
+        if artist_state.get("fossa_version") == version:
+            return
+        self.repository.transact_publish_fossa_version(
+            uuid4().hex,
+            artist,
+            version,
+        )
+        artists.setdefault(artist, {})["fossa_version"] = version
+
+    @staticmethod
     def stale_checkout_items(state, artist, now=None):
         if not artist:
             return []
@@ -26,7 +75,11 @@ class GitStateMethods:
         filepath = artist_state.get("current_file")
         timestamps = artist_state.get("recent_file_opened_at", {})
         opened_at = timestamps.get(filepath) if isinstance(timestamps, dict) else None
-        if not isinstance(filepath, str) or not filepath or not isinstance(opened_at, str):
+        if (
+            not isinstance(filepath, str)
+            or not filepath
+            or not isinstance(opened_at, str)
+        ):
             return []
         try:
             opened_at = datetime.fromisoformat(opened_at)
@@ -51,6 +104,35 @@ class GitStateMethods:
             self.git_status_message_var.set(f"Refresh failed: {error}")
             if show_errors:
                 self._update_status_bar()
+            return
+        try:
+            if self.fossa_update_required(
+                state,
+                self.FOSSA_VERSION,
+                self.selected_who,
+            ):
+                self.git_status_var.set("Fossa update required")
+                self.git_status_message_var.set(
+                    "You must update to the latest version!"
+                )
+                self._update_status_bar()
+                messagebox.showerror(
+                    "Fossa update required",
+                    "You must update to the latest version!",
+                    parent=self.main_window,
+                )
+                self._close()
+                return
+            self._publish_fossa_version(state)
+        except (GitMetadataError, OSError, ValueError) as error:
+            self.git_status_var.set("Fossa version could not be published")
+            self.git_status_message_var.set(str(error))
+            if show_errors:
+                messagebox.showerror(
+                    "Could not publish Fossa version",
+                    str(error),
+                    parent=self.main_window,
+                )
             return
         projects = state.get("projects", {})
         if not isinstance(projects, dict):
@@ -85,12 +167,16 @@ class GitStateMethods:
                     parent=self.main_window,
                 )
             return
+        self._clear_resolved_project_drafts(projects)
         self._state = state
         Populators.populate_project_listbox(self, project_models)
         current, all_files, recent = Populators.git_file_rows(
             state,
             self.show_checklist_percentages_var.get(),
         )
+
+        recent = self.sort_and_filter_recent_files(recent)
+
         Populators.populate_current_files_table(self, current)
         Populators.populate_locks_treeview(self, all_files)
         Populators.populate_recent_files_treeview(self, recent)
@@ -104,6 +190,38 @@ class GitStateMethods:
         if check_approvals:
             self._check_project_approvals()
         self._update_file_buttons()
+        self._check_scheduled_pending_approvals()
+
+    def _clear_resolved_project_drafts(self, projects):
+        for project_id, project in projects.items():
+            if not isinstance(project, dict):
+                continue
+            try:
+                draft = self.get_project_structure_draft(project_id)
+                if not isinstance(draft, dict) or draft.get("state") != "pending":
+                    continue
+                request_id = draft.get("request_id")
+                pending = project.get("pending_change")
+                pending_request_id = (
+                    pending.get("request_id")
+                    if isinstance(pending, dict) and pending.get("status") == "pending"
+                    else None
+                )
+                if request_id and request_id == pending_request_id:
+                    continue
+                self.clear_project_structure_draft(project_id)
+            except (OSError, ValueError) as error:
+                print(
+                    f"Could not clear resolved project draft {project_id!r}: {error}",
+                    file=sys.stderr,
+                )
+
+    def sort_and_filter_recent_files(self, recent_files):
+        # Sort recent files by opened_at timestamp (most recent first) and filter to the 8 most recent files
+        sorted_recent_files = sorted(
+            recent_files, key=lambda row: row["values"][2], reverse=True
+        )
+        return sorted_recent_files[:8]
 
     def _toggle_checklist_percentage_display(self):
         enabled = bool(self.show_checklist_percentages_var.get())
@@ -118,6 +236,11 @@ class GitStateMethods:
             )
             return
         self.refresh_git_state(show_errors=False, check_approvals=False)
+
+    def _check_scheduled_pending_approvals(self):
+        if not self.selected_who or not self.pending_approval_is_due():
+            return
+        self._show_pending_approvals()
 
     def _check_stale_checkout(self):
         if getattr(self, "_stale_checkout_dialog_open", False):
@@ -195,7 +318,9 @@ class GitStateMethods:
         if not isinstance(projects, dict):
             return
         for project_id, project in projects.items():
-            pending = project.get("pending_change") if isinstance(project, dict) else None
+            pending = (
+                project.get("pending_change") if isinstance(project, dict) else None
+            )
             if not isinstance(pending, dict) or pending.get("status") != "pending":
                 continue
             request_id = str(pending.get("request_id", ""))
