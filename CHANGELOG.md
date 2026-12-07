@@ -1,6 +1,6 @@
 # Changelog
 
-## Fossa 2.4 (Jan 2)
+## Fossa 2.4
 
 ### Features
 
