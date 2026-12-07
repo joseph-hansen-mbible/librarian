@@ -1,5 +1,9 @@
 # Changelog
 
+## Fossa 2.5
+
+--------
+
 ## Fossa 2.4
 
 ### Features
