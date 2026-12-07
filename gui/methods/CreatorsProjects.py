@@ -206,6 +206,15 @@ class CreatorsProjects:
             padx=5,
             pady=(0, 5),
         )
+        project_report_var = tk.StringVar(value=ProjectReports.CATEGORY_OPTIONS[0][0])
+        project_report_dropdown = ttk.Combobox(
+            project_report_frame,
+            textvariable=project_report_var,
+            values=[label for label, _ in ProjectReports.CATEGORY_OPTIONS],
+            state="disabled",
+            width=14,
+        )
+        project_report_dropdown.pack(side="right", padx=(5, 0))
         project_report_button = ttk.Button(
             project_report_frame,
             text="Export Status Report (CSV)",
@@ -230,6 +239,8 @@ class CreatorsProjects:
         ref.project_structure_button = project_structure_button
         ref.project_structure_discard_button = project_structure_discard_button
         ref.project_report_button = project_report_button
+        ref.project_report_var = project_report_var
+        ref.project_report_dropdown = project_report_dropdown
         ref.project_structure_frames = {
             structure_widgets[title][0]: title for title in structure_titles
         }
