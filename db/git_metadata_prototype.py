@@ -1357,9 +1357,144 @@ class GitMetadataRepository:
 
         return self.transact(operation_id, reject)
 
+    def transact_approve_ssot_unlock(self, operation_id, filepath, reviewer):
+        filepath = str(filepath).strip()
+        reviewer = str(reviewer).strip()
+        if not filepath or not reviewer:
+            raise ValueError("Filepath and reviewer must not be empty")
+        decided_at = datetime.now(timezone.utc).isoformat()
+
+        def approve(state):
+            files = state.setdefault("files", {})
+            if not isinstance(files, dict):
+                raise GitMetadataError("Files metadata must be a JSON object")
+            ssot_metadata = files.get(filepath)
+            if (
+                not isinstance(ssot_metadata, dict)
+                or str(ssot_metadata.get("status", "")).casefold() != "ssot"
+            ):
+                raise GitMetadataConflict("Selected Blender file is not SSOT")
+
+            source_filepath = ssot_metadata.get("ssot_source_filepath")
+            if not isinstance(source_filepath, str) or source_filepath not in files:
+                source_filepath = None
+                for candidate_filepath, candidate_metadata in files.items():
+                    if (
+                        candidate_filepath == filepath
+                        or not isinstance(candidate_metadata, dict)
+                        or str(candidate_metadata.get("status", "wip")).casefold()
+                        == "ssot"
+                    ):
+                        continue
+                    history = candidate_metadata.get("ssot_promotion_history", [])
+                    if isinstance(history, list) and any(
+                        isinstance(record, dict)
+                        and record.get("target_filepath") == filepath
+                        for record in history
+                    ):
+                        if source_filepath is not None:
+                            raise GitMetadataConflict(
+                                "Multiple WIP files reference this SSOT copy"
+                            )
+                        source_filepath = candidate_filepath
+            if not isinstance(source_filepath, str):
+                raise GitMetadataConflict("Could not find the WIP file for this SSOT")
+
+            approvals = ssot_metadata.setdefault("ssot_unlock_approval_names", [])
+            if not isinstance(approvals, list) or any(
+                not isinstance(name, str) for name in approvals
+            ):
+                raise GitMetadataError("SSOT unlock approvals must be a JSON array")
+            if reviewer in approvals:
+                if len(approvals) >= 2:
+                    ssot_metadata["ssot_unlock_ready"] = True
+                    return {
+                        "approval_count": len(approvals),
+                        "ready": True,
+                        "source_filepath": source_filepath,
+                    }
+                raise GitMetadataConflict(
+                    f"{reviewer!r} has already approved this SSOT unlock"
+                )
+            if len(approvals) >= 2:
+                raise GitMetadataConflict("SSOT unlock already has two approvals")
+            approvals.append(reviewer)
+            approval_log = ssot_metadata.setdefault("ssot_unlock_approval_log", [])
+            if not isinstance(approval_log, list):
+                raise GitMetadataError("SSOT unlock approval log must be a JSON array")
+            approval_log.append(
+                {
+                    "reviewer": reviewer,
+                    "decision": "approved",
+                    "timestamp": decided_at,
+                }
+            )
+            ssot_metadata["ssot_unlock_ready"] = len(approvals) >= 2
+            return {
+                "approval_count": len(approvals),
+                "ready": ssot_metadata["ssot_unlock_ready"],
+                "source_filepath": source_filepath,
+            }
+
+        return self.transact(operation_id, approve)
+
+    def transact_complete_ssot_unlock(
+        self,
+        operation_id,
+        filepath,
+        source_filepath,
+        deleted,
+    ):
+        filepath = str(filepath).strip()
+        source_filepath = str(source_filepath).strip()
+        if not filepath or not source_filepath:
+            raise ValueError("SSOT and WIP filepaths must not be empty")
+        if not isinstance(deleted, bool):
+            raise ValueError("Deleted must be a boolean")
+
+        def complete(state):
+            files = state.setdefault("files", {})
+            artists = state.setdefault("artists", {})
+            if not isinstance(files, dict) or not isinstance(artists, dict):
+                raise GitMetadataError("Files and artists must be JSON objects")
+            ssot_metadata = files.get(filepath)
+            if (
+                not isinstance(ssot_metadata, dict)
+                or str(ssot_metadata.get("status", "")).casefold() != "ssot"
+                or ssot_metadata.get("ssot_unlock_ready") is not True
+            ):
+                raise GitMetadataConflict("SSOT unlock does not have two approvals")
+            linked_source = ssot_metadata.get("ssot_source_filepath")
+            if linked_source is not None and linked_source != source_filepath:
+                raise GitMetadataConflict("SSOT unlock source filepath has changed")
+            source_metadata = files.get(source_filepath)
+            if not isinstance(source_metadata, dict):
+                raise GitMetadataConflict("Unknown WIP file for SSOT unlock")
+            if str(source_metadata.get("status", "wip")).casefold() == "ssot":
+                raise GitMetadataConflict("SSOT source reference is not a WIP file")
+
+            source_metadata["ssot_promotion_approval_names"] = []
+            source_metadata["ssot_promotion_approvals"] = 0
+            source_metadata["ssot_promotion_ready"] = False
+            if deleted:
+                files.pop(filepath, None)
+                for artist_state in artists.values():
+                    if not isinstance(artist_state, dict):
+                        continue
+                    recent_files = artist_state.get("recent_files", [])
+                    if isinstance(recent_files, list):
+                        artist_state["recent_files"] = [
+                            recent for recent in recent_files if recent != filepath
+                        ]
+                    recent_opened_at = artist_state.get("recent_file_opened_at")
+                    if isinstance(recent_opened_at, dict):
+                        recent_opened_at.pop(filepath, None)
+            return {"deleted": deleted}
+
+        return self.transact(operation_id, complete)
+
     transact_request_ssot_unlock = transact_request_ssot_promotion
     transact_withdraw_ssot_unlock = transact_withdraw_ssot_promotion
-    transact_approve_ssot_unlock = transact_approve_ssot_promotion
     transact_reject_ssot_unlock = transact_reject_ssot_promotion
 
     def transact_complete_ssot_copy(
@@ -1396,6 +1531,7 @@ class GitMetadataRepository:
                 )
             target_metadata = deepcopy(source_metadata)
             target_metadata["status"] = "ssot"
+            target_metadata["ssot_source_filepath"] = source_filepath
             target_metadata["ssot_promotion_requested"] = False
             target_metadata["ssot_promotion_ready"] = False
             target_metadata.pop("ssot_promotion_pending", None)

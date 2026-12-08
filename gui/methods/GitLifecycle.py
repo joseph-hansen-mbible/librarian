@@ -92,6 +92,10 @@ def build_git_interface(ref):
         command=ref._request_ssot_promotion,
         state="disabled",
     )
+    ref.ssot_unlock_button.configure(
+        command=ref._request_ssot_unlock,
+        state="disabled",
+    )
     CreatorsSettings.create_settings_other_frame(ref)
     CreatorsSettings.create_git_metadata_frame(ref)
     Populators.initialize_git_status_bar(ref)

@@ -422,11 +422,16 @@ class CreatorsMaintab:
             ref.locks_details_frame,
             text="Request SSOT Approval",
         )
+        ref.ssot_unlock_button = ttk.Button(
+            ref.locks_details_frame,
+            text="SSOT Unlock",
+        )
         ref.view_ssot_checklist_button = ttk.Button(
             ref.locks_details_frame,
             text="Open SSOT Checklist",
         )
         ref.open_file_button.pack(side="bottom", pady=5, fill="x")
+        ref.ssot_unlock_button.pack(side="bottom", pady=5, fill="x")
         ref.view_ssot_checklist_button.pack(side="bottom", pady=5, fill="x")
         ref.ssot_promotion_button.pack(side="bottom", pady=5, fill="x")
 
