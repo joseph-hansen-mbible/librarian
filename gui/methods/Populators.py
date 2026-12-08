@@ -230,6 +230,9 @@ class Populators:
                 or bool(metadata.get("ssot_promotion_ready"))
                 or file_status.casefold() == "ssot"
             )
+            display_status = file_status
+            if file_status != "SSOT" and approvals_visible:
+                display_status = f"{approval_count}/2 ✓"
             owner = checked_out.get(filepath, "")
             row_metadata = {
                 **metadata,
@@ -254,7 +257,7 @@ class Populators:
                         str(project_name or ""),
                         version,
                         display_action,
-                        file_status,
+                        display_status,
                         (
                             f"{round(checklist_count * 100 / checklist_total)}%"
                             if show_checklist_percentages and checklist_total
@@ -264,7 +267,6 @@ class Populators:
                                 else ""
                             )
                         ),
-                        f"{approval_count}/2" if approvals_visible else "",
                     ),
                     "tags": (
                         ("ssot",)
