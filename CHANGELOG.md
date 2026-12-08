@@ -1,6 +1,6 @@
 # Changelog
 
-## Fossa 2.5
+## Fossa 2.4.5
 
 ### Features
 
@@ -13,7 +13,7 @@
 - [x] Alternating row colors
 - [x] Combine Status and Approvals into one
 
----------
+---
 
 ## Fossa 2.4
 
