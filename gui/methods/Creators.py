@@ -295,6 +295,7 @@ class CreatorsMaintab:
             text="Show only mine",
             variable=ref.recent_files_mine_only,
             command=lambda: Filters.filter_mine_only_recents(ref),
+            takefocus = 0,
         ).pack(side="top", anchor="w")
 
         ttk.Label(
@@ -472,6 +473,7 @@ class CreatorsMaintab:
             text="Show only latest version of each file",
             variable=ref.all_files_latest_only_var,
             command=lambda: Filters.filter_all_files_treeview(ref),
+            takefocus = 0,
         ).pack(side="left")
 
         treeview = ttk.Treeview(

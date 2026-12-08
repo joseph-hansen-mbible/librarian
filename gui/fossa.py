@@ -159,33 +159,13 @@ class FossaApp(
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Fossa Git metadata GUI")
-    parser.add_argument(
-        "--test-harness",
-        action="store_true",
-        help="launch an isolated test GUI backed by a temporary local Git remote",
-    )
-    arguments = parser.parse_args(argv)
-    if arguments.test_harness:
-        from gui.test_harness import GitTestHarnessWorkspace
-
-        workspace = GitTestHarnessWorkspace()
-        try:
-            application = FossaApp(
-                workspace.repository,
-                test_harness=True,
-            )
-            application.mainloop()
-        finally:
-            workspace.close()
-        return
     application = FossaApp()
     application.mainloop()
-
-
-def test_harness_main():
-    return main(["--test-harness"])
-
+    try:
+        application.bind_all("<Button-1>", lambda event: event.widget.focus_set())
+        application.unbind_all('<<NextWindow>>') 
+    except tk.TclError: #_tkinter.TclError: cannot invoke "bind" command: application has been destroyed
+        pass
 
 if __name__ == "__main__":
     main()

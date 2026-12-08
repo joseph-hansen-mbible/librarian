@@ -69,6 +69,7 @@ class ProjectStructureDialogs:
                 level_options_frame,
                 text=label,
                 variable=level_vars[level["name"]],
+                takefocus = 0,
             ).pack(anchor="w", padx=16, pady=1)
 
         buttons = ttk.Frame(popup)

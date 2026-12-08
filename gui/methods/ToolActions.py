@@ -343,6 +343,7 @@ def FossaOpenSSOTChecklist(ref):
             checklist_frame,
             text=str(item),
             variable=variable,
+            takefocus = 0,
         ).pack(anchor="w", padx=5, pady=2)
 
     button_frame = ttk.Frame(popup)
