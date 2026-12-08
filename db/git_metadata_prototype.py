@@ -1140,9 +1140,10 @@ class GitMetadataRepository:
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
             promotion = file_metadata.get("ssot_promotion_pending")
-            if not file_metadata.get("ssot_promotion_requested") and not isinstance(
-                promotion,
-                dict,
+            if (
+                not file_metadata.get("ssot_promotion_requested")
+                and not isinstance(promotion, dict)
+                and not file_metadata.get("ssot_promotion_ready")
             ):
                 raise GitMetadataConflict("No pending SSOT promotion can be withdrawn")
             if file_metadata.get("ssot_promotion_requested_by") != artist:

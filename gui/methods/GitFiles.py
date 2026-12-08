@@ -256,9 +256,15 @@ class GitFileMethods:
         promotion_button_state = "disabled"
         promotion = metadata.get("ssot_promotion_pending")
         requester = metadata.get("ssot_promotion_requested_by")
+        has_withdrawable_request = bool(
+            metadata.get("ssot_promotion_requested")
+            or isinstance(promotion, dict)
+            or metadata.get("ssot_promotion_ready")
+        )
         can_withdraw = bool(
             self.selected_who == requester
             and filepath
+            and has_withdrawable_request
             and not self._ssot_promotion_copy_exists(filepath, metadata)
         )
         if isinstance(promotion, dict):
@@ -289,6 +295,14 @@ class GitFileMethods:
                 )
             ):
                 promotion_button_state = "normal"
+        elif metadata.get("ssot_promotion_ready"):
+            if can_withdraw:
+                promotion_button_text = "Withdraw SSOT Request"
+                promotion_button_state = "normal"
+            elif self._ssot_promotion_copy_exists(filepath, metadata):
+                promotion_button_text = "SSOT Copy Exists"
+            else:
+                promotion_button_text = "SSOT Copy Pending"
         else:
             checklist = metadata.get("checklist", {})
             checklist_complete = (
@@ -656,6 +670,7 @@ class GitFileMethods:
         if (
             metadata.get("ssot_promotion_requested")
             or isinstance(metadata.get("ssot_promotion_pending"), dict)
+            or metadata.get("ssot_promotion_ready")
         ) and metadata.get("ssot_promotion_requested_by") == self.selected_who:
             if self._ssot_promotion_copy_exists(filepath, metadata):
                 messagebox.showerror(
