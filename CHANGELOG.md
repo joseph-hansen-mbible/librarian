@@ -1,8 +1,19 @@
 # Changelog
 
-## Fossa 2.5
+## Fossa 2.4.5
 
---------
+### Features
+
+- [x] SSOT unlock (and remove existing SSOT approvals)
+
+### UI Improvements
+
+#### All Files
+
+- [x] Alternating row colors
+- [x] Combine Status and Approvals into one
+
+---
 
 ## Fossa 2.4
 
@@ -13,8 +24,8 @@
 - [x] If it's not already open, open Pending Approvals window every morning at {time} - choosable between 7-9 AM. Probably need a time-zone selection in settings also.
 - [x] Add to a project (in Edit Project) fields for some files: Script, Storyboard. Paths must point to shared drive. Buttons to set this in Edit Project. Requires two approvals. Buttons in Project View to open these files. Types: .pdf, .ai, .fadein
 - [x] Project Reports: CSV status report for characters, levels, shots, settings, and props. Prefer SSOT; otherwise choose the latest WIP version. Assets without files are Not Started.
-- [x] Can't request SSOT Approval if the WIP file is still open. If you do, you'll get a popup with a "Check-In and Request SSOT" action.  
-- [X] Font Selection in Appearance menu
+- [x] Can't request SSOT Approval if the WIP file is still open. If you do, you'll get a popup with a "Check-In and Request SSOT" action.
+- [x] Font Selection in Appearance menu
 
 ### UI Improvements
 
@@ -44,7 +55,7 @@
 - [x] Increased row spacing
 - [x] Limit recent files to 8, sort by recently opened https://github.com/joseph-hansen-mbible/librarian/issues/9
 - [x] Prettify date
-- [X] Show Only Mine filter
+- [x] Show Only Mine filter
 
 ---
 

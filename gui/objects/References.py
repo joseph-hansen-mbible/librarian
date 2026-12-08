@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class References:
     DEFAULT_PENDING_APPROVAL_TIME = "08:00"
-    FOSSA_VERSION = 243
+    FOSSA_VERSION = 245
 
     # basically a global manager
     def __init__(self):
@@ -267,13 +267,10 @@ class References:
         )
 
         ref.locks_treeview.column(
-            "Status", width=50 + treeview_heading_adjustment, stretch=False
+            "Status", width=90 + treeview_heading_adjustment, stretch=False
         )
         ref.locks_treeview.column(
             "Checklist", width=100 + treeview_heading_adjustment, stretch=False
-        )
-        ref.locks_treeview.column(
-            "UA", width=50 + treeview_heading_adjustment, stretch=False
         )
         ref.locks_treeview.column(
             "Details", width=220 + treeview_heading_adjustment, stretch=True
@@ -326,13 +323,10 @@ class References:
         )
 
         ref.locks_treeview.column(
-            "Status", width=50 + treeview_heading_adjustment, stretch=False
+            "Status", width=90 + treeview_heading_adjustment, stretch=False
         )
         ref.locks_treeview.column(
             "Checklist", width=100 + treeview_heading_adjustment, stretch=False
-        )
-        ref.locks_treeview.column(
-            "UA", width=50 + treeview_heading_adjustment, stretch=False
         )
         ref.locks_treeview.column(
             "Details", width=220 + treeview_heading_adjustment, stretch=True

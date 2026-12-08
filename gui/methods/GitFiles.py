@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 import time
 from uuid import uuid4
 
-from db.git_metadata_prototype import GitMetadataError
+from db.git_metadata_prototype import GitMetadataError, GitMetadataRepository
 from gui.objects.BlenderFile import infer_file_metadata
 
 
@@ -242,20 +242,44 @@ class GitFileMethods:
         self.view_ssot_checklist_button.configure(
             state="normal" if selected else "disabled"
         )
+        unlock_button = getattr(self, "ssot_unlock_button", None)
+        if unlock_button is not None:
+            can_unlock = bool(is_ssot and self.repository and self.selected_who)
+            unlock_button.configure(
+                state="normal" if can_unlock else "disabled",
+            )
+            if is_ssot:
+                unlock_button.pack(side="bottom", pady=5, fill="x")
+            else:
+                unlock_button.pack_forget()
         promotion_button_text = "Request SSOT Approval"
         promotion_button_state = "disabled"
         promotion = metadata.get("ssot_promotion_pending")
+        requester = metadata.get("ssot_promotion_requested_by")
+        has_withdrawable_request = bool(
+            metadata.get("ssot_promotion_requested")
+            or isinstance(promotion, dict)
+            or metadata.get("ssot_promotion_ready")
+        )
+        can_withdraw = bool(
+            self.selected_who == requester
+            and filepath
+            and has_withdrawable_request
+            and not self._ssot_promotion_copy_exists(filepath, metadata)
+        )
         if isinstance(promotion, dict):
-            if promotion.get("approved_by") == self.selected_who:
+            if can_withdraw:
+                promotion_button_text = "Withdraw SSOT Request"
+                promotion_button_state = "normal"
+            elif promotion.get("approved_by") == self.selected_who:
                 promotion_button_text = "Create SSOT Copy"
                 promotion_button_state = "normal" if blender_path else "disabled"
             else:
                 promotion_button_text = "SSOT Copy Pending"
         elif metadata.get("ssot_promotion_requested"):
-            requester = metadata.get("ssot_promotion_requested_by")
             approvals = metadata.get("ssot_promotion_approval_names", [])
             rejections = metadata.get("ssot_promotion_rejection_names", [])
-            if self.selected_who and self.selected_who == requester:
+            if can_withdraw:
                 promotion_button_text = "Withdraw SSOT Request"
                 promotion_button_state = "normal"
             else:
@@ -271,6 +295,14 @@ class GitFileMethods:
                 )
             ):
                 promotion_button_state = "normal"
+        elif metadata.get("ssot_promotion_ready"):
+            if can_withdraw:
+                promotion_button_text = "Withdraw SSOT Request"
+                promotion_button_state = "normal"
+            elif self._ssot_promotion_copy_exists(filepath, metadata):
+                promotion_button_text = "SSOT Copy Exists"
+            else:
+                promotion_button_text = "SSOT Copy Pending"
         else:
             checklist = metadata.get("checklist", {})
             checklist_complete = (
@@ -292,6 +324,27 @@ class GitFileMethods:
             text=promotion_button_text,
             state=promotion_button_state,
         )
+        if is_ssot:
+            self.ssot_promotion_button.pack_forget()
+        elif not self.ssot_promotion_button.winfo_manager():
+            self.ssot_promotion_button.pack(side="bottom", pady=5, fill="x")
+
+    def _ssot_promotion_copy_exists(self, filepath, metadata):
+        promotion = metadata.get("ssot_promotion_pending")
+        target_filepath = (
+            promotion.get("target_filepath") if isinstance(promotion, dict) else None
+        )
+        if not isinstance(target_filepath, str):
+            try:
+                target_filepath = GitMetadataRepository._ssot_target_filepath(filepath)
+            except ValueError:
+                return False
+        files = self._state.get("files", {})
+        metadata_entry = files.get(target_filepath) if isinstance(files, dict) else None
+        return (
+            isinstance(metadata_entry, dict)
+            and str(metadata_entry.get("status", "")).casefold() == "ssot"
+        ) or Path(target_filepath).is_file()
 
     def _checkout_and_launch(self, filepath, metadata=None):
         if self.repository is None or not self.selected_who:
@@ -614,39 +667,51 @@ class GitFileMethods:
                 parent=self.main_window,
             )
             return
+        if (
+            metadata.get("ssot_promotion_requested")
+            or isinstance(metadata.get("ssot_promotion_pending"), dict)
+            or metadata.get("ssot_promotion_ready")
+        ) and metadata.get("ssot_promotion_requested_by") == self.selected_who:
+            if self._ssot_promotion_copy_exists(filepath, metadata):
+                messagebox.showerror(
+                    "SSOT request cannot be withdrawn",
+                    "The SSOT copy already exists.",
+                    parent=self.main_window,
+                )
+                return
+            if not messagebox.askyesno(
+                "Withdraw SSOT Request",
+                "Withdraw your SSOT request and clear its approvals?",
+                parent=self.main_window,
+            ):
+                return
+            try:
+                self.repository.transact_withdraw_ssot_promotion(
+                    uuid4().hex,
+                    self.selected_who,
+                    filepath,
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not withdraw SSOT request",
+                    str(error),
+                    parent=self.main_window,
+                )
+                return
+            self.refresh_git_state(show_errors=False)
+            messagebox.showinfo(
+                "SSOT request withdrawn",
+                "Your SSOT request was withdrawn and its approvals were cleared.",
+                parent=self.main_window,
+            )
+            return
+
         promotion = metadata.get("ssot_promotion_pending")
         if isinstance(promotion, dict):
             if promotion.get("approved_by") == self.selected_who:
                 self._start_ssot_copy(promotion)
             return
         if metadata.get("ssot_promotion_requested"):
-            if metadata.get("ssot_promotion_requested_by") == self.selected_who:
-                if not messagebox.askyesno(
-                    "Withdraw SSOT Request",
-                    "Withdraw your pending SSOT request?",
-                    parent=self.main_window,
-                ):
-                    return
-                try:
-                    self.repository.transact_withdraw_ssot_promotion(
-                        uuid4().hex,
-                        self.selected_who,
-                        filepath,
-                    )
-                except (GitMetadataError, OSError, ValueError) as error:
-                    messagebox.showerror(
-                        "Could not withdraw SSOT request",
-                        str(error),
-                        parent=self.main_window,
-                    )
-                    return
-                self.refresh_git_state(show_errors=False)
-                messagebox.showinfo(
-                    "SSOT request withdrawn",
-                    "Your SSOT request was withdrawn. The file remains unchanged.",
-                    parent=self.main_window,
-                )
-                return
             self._show_ssot_promotion_review(filepath, metadata)
             return
 
@@ -662,6 +727,122 @@ class GitFileMethods:
             return
 
         self._submit_ssot_promotion_request(filepath)
+
+    def _request_ssot_unlock(self):
+        selection = self.locks_treeview.selection()
+        if not selection:
+            return
+        filepath = self.all_files_paths.get(selection[0])
+        metadata = self.all_files_metadata.get(selection[0], {})
+        if (
+            not filepath
+            or not isinstance(metadata, dict)
+            or str(metadata.get("status", "")).casefold() != "ssot"
+            or self.repository is None
+            or not self.selected_who
+        ):
+            messagebox.showerror(
+                "SSOT unlock unavailable",
+                "Select an SSOT file and connect to Git with an artist identity.",
+                parent=self.main_window,
+            )
+            return
+
+        approvals = metadata.get("ssot_unlock_approval_names", [])
+        if not isinstance(approvals, list):
+            approvals = []
+        approvals = [name for name in approvals if isinstance(name, str)]
+        popup = tk.Toplevel(self.main_window)
+        popup.title("SSOT Unlock")
+        popup.transient(self.main_window)
+        popup.resizable(False, False)
+        body = ttk.Frame(popup, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=filepath, wraplength=420).pack(anchor="w")
+        ttk.Label(
+            body,
+            text=f"Approvals: {len(approvals)}/2 ({', '.join(approvals) or 'none'})",
+        ).pack(anchor="w", pady=(8, 0))
+        ttk.Label(
+            body,
+            text="Two distinct approvals will delete this SSOT copy.",
+            wraplength=420,
+        ).pack(anchor="w", pady=(8, 12))
+
+        def finish_unlock(source_filepath):
+            delete_error = None
+            try:
+                Path(filepath).unlink(missing_ok=True)
+            except OSError as error:
+                delete_error = error
+            try:
+                self.repository.transact_complete_ssot_unlock(
+                    uuid4().hex,
+                    filepath,
+                    source_filepath,
+                    delete_error is None,
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not finalize SSOT unlock",
+                    str(error),
+                    parent=popup,
+                )
+                return
+            popup.destroy()
+            self.refresh_git_state(show_errors=False)
+            if delete_error is not None:
+                messagebox.showerror(
+                    "SSOT copy could not be deleted",
+                    "The WIP SSOT approvals were removed, but the SSOT copy "
+                    f"remains on disk:\n{delete_error}",
+                    parent=self.main_window,
+                )
+            else:
+                messagebox.showinfo(
+                    "SSOT unlocked",
+                    "The SSOT copy was deleted and its WIP approvals were removed.",
+                    parent=self.main_window,
+                )
+
+        def approve_unlock():
+            try:
+                result = self.repository.transact_approve_ssot_unlock(
+                    uuid4().hex,
+                    filepath,
+                    self.selected_who,
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not approve SSOT unlock",
+                    str(error),
+                    parent=popup,
+                )
+                return
+            if result["ready"]:
+                finish_unlock(result["source_filepath"])
+                return
+            popup.destroy()
+            self.refresh_git_state(show_errors=False)
+            messagebox.showinfo(
+                "SSOT unlock approval recorded",
+                f"Approval recorded ({result['approval_count']}/2).",
+                parent=self.main_window,
+            )
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+        ttk.Button(
+            buttons,
+            text="Approve Unlock",
+            command=approve_unlock,
+            style="Approve.TButton",
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="Cancel",
+            command=popup.destroy,
+        ).pack(side="right", padx=(0, 6))
 
     def _submit_ssot_promotion_request(self, filepath):
         try:

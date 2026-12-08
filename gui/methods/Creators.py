@@ -422,17 +422,22 @@ class CreatorsMaintab:
             ref.locks_details_frame,
             text="Request SSOT Approval",
         )
+        ref.ssot_unlock_button = ttk.Button(
+            ref.locks_details_frame,
+            text="SSOT Unlock",
+        )
         ref.view_ssot_checklist_button = ttk.Button(
             ref.locks_details_frame,
             text="Open SSOT Checklist",
         )
         ref.open_file_button.pack(side="bottom", pady=5, fill="x")
+        ref.ssot_unlock_button.pack(side="bottom", pady=5, fill="x")
         ref.view_ssot_checklist_button.pack(side="bottom", pady=5, fill="x")
         ref.ssot_promotion_button.pack(side="bottom", pady=5, fill="x")
 
     @staticmethod
     def create_locks_treeview(ref):
-        columns = ("Details", "Project", "Version", "Type", "Status", "Checklist", "UA")
+        columns = ("Details", "Project", "Version", "Type", "Status", "Checklist")
         filter_frame = ttk.Frame(ref.locks_frame)
         filter_frame.pack(fill="x", side="top", padx=5, pady=(0, 5))
         ttk.Label(filter_frame, text="Filter:").pack(side="left", padx=(0, 5))
@@ -486,19 +491,28 @@ class CreatorsMaintab:
             background="#f2d675",
             foreground="#111111",
         )
+        treeview.tag_configure(
+            "version_group_even",
+            background="#2b2d32",
+            foreground="#eff0f1",
+        )
+        treeview.tag_configure(
+            "version_group_odd",
+            background="#35383d",
+            foreground="#eff0f1",
+        )
 
         treeview.column("Project", width=80, stretch=False)
         treeview.column("Type", width=120, stretch=False)
         treeview.column("Status", width=60, stretch=False)
         treeview.column("Details", width=220, stretch=True)
         treeview.column("Checklist", width=70, stretch=False)
-        treeview.column("UA", width=70, stretch=False)
         treeview.column("Version", width=60, stretch=False)
 
         for column in columns:
             treeview.heading(
                 column,
-                text="Approvals" if column == "UA" else column,
+                text=column,
                 command=lambda _column=column: Filters.sort_all_files_treeview(
                     ref, _column, False
                 ),
