@@ -1139,11 +1139,33 @@ class GitMetadataRepository:
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
-            if not file_metadata.get("ssot_promotion_requested"):
-                raise GitMetadataConflict("No SSOT promotion has been requested")
+            promotion = file_metadata.get("ssot_promotion_pending")
+            if not file_metadata.get("ssot_promotion_requested") and not isinstance(
+                promotion,
+                dict,
+            ):
+                raise GitMetadataConflict("No pending SSOT promotion can be withdrawn")
             if file_metadata.get("ssot_promotion_requested_by") != artist:
                 raise GitMetadataConflict(
                     "Only the requester can withdraw this SSOT promotion"
+                )
+            target_filepath = (
+                promotion.get("target_filepath")
+                if isinstance(promotion, dict)
+                else None
+            )
+            if not isinstance(target_filepath, str):
+                try:
+                    target_filepath = self._ssot_target_filepath(filepath)
+                except ValueError:
+                    target_filepath = None
+            target_metadata = files.get(target_filepath)
+            if (
+                isinstance(target_metadata, dict)
+                and str(target_metadata.get("status", "")).casefold() == "ssot"
+            ):
+                raise GitMetadataConflict(
+                    "The SSOT copy already exists and cannot be withdrawn"
                 )
             history = file_metadata.get("ssot_promotion_history")
             if not isinstance(history, list):
@@ -1163,6 +1185,11 @@ class GitMetadataRepository:
             request_record["withdrawn_by"] = artist
             request_record["withdrawn_at"] = withdrawn_at
             file_metadata["ssot_promotion_requested"] = False
+            file_metadata["ssot_promotion_approval_names"] = []
+            file_metadata["ssot_promotion_rejection_names"] = []
+            file_metadata["ssot_promotion_approvals"] = 0
+            file_metadata["ssot_promotion_ready"] = False
+            file_metadata.pop("ssot_promotion_pending", None)
             return True
 
         return self.transact(operation_id, withdraw)
