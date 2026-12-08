@@ -1,5 +1,11 @@
 # Changelog
 
+## Fossa 2.5 (in dev)
+### Bug Fixes
+- [x] "Show Only Mine" checkbox for recent files wasn't being used on updates, just first population
+
+----------------
+
 ## Fossa 2.4.5
 
 ### Features
