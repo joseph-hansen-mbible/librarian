@@ -491,6 +491,16 @@ class CreatorsMaintab:
             background="#f2d675",
             foreground="#111111",
         )
+        treeview.tag_configure(
+            "version_group_even",
+            background="#2b2d32",
+            foreground="#eff0f1",
+        )
+        treeview.tag_configure(
+            "version_group_odd",
+            background="#35383d",
+            foreground="#eff0f1",
+        )
 
         treeview.column("Project", width=80, stretch=False)
         treeview.column("Type", width=120, stretch=False)

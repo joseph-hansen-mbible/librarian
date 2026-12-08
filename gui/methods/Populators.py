@@ -97,6 +97,21 @@ class Populators:
         return project
 
     @staticmethod
+    def _version_family(filepath):
+        path = Path(filepath)
+        match = re.match(
+            r"^(?P<prefix>.*)_(?P<version>\d+)(?P<extension>\.blend)$",
+            path.name,
+            re.IGNORECASE,
+        )
+        return (
+            str(path.parent).casefold(),
+            (match.group("prefix") if match else path.stem).casefold(),
+            path.suffix.casefold(),
+            match is not None,
+        )
+
+    @staticmethod
     def git_file_rows(state, show_checklist_percentages=False):
         artists = state.get("artists", {})
         files = state.get("files", {})
@@ -128,10 +143,20 @@ class Populators:
         all_paths = set(files)
         all_paths.update(filepath for filepath, _artist in recent_entries)
         all_paths.update(checked_out)
+        sorted_paths = sorted(all_paths, key=str.casefold)
+        version_family_tags = {}
+        for filepath in sorted_paths:
+            family = Populators._version_family(filepath)
+            if family not in version_family_tags:
+                version_family_tags[family] = (
+                    "version_group_even"
+                    if len(version_family_tags) % 2 == 0
+                    else "version_group_odd"
+                )
         project_records = state.get("projects", {})
         all_rows = []
         recent_rows = []
-        for filepath in sorted(all_paths, key=str.casefold):
+        for filepath in sorted_paths:
             metadata = files.get(filepath, {})
             if not isinstance(metadata, dict):
                 metadata = {}
@@ -197,6 +222,7 @@ class Populators:
                     "Composite": BlenderFileActions.COMPOSITE.value,
                 }.get(action_prefix, "Unknown")
             file_status = str(metadata.get("status", "WIP")).upper()
+            ssot_requested = bool(metadata.get("ssot_promotion_requested"))
             display_action = Populators.ACTION_DISPLAY_NAMES.get(action, action)
             approvals_visible = (
                 bool(metadata.get("ssot_promotion_requested"))
@@ -248,13 +274,19 @@ class Populators:
                             if (
                                 checklist_total > 0
                                 and checklist_count == checklist_total
+                                and not ssot_requested
+                                and not ssot_requested
                                 and not isinstance(
                                     metadata.get("ssot_promotion_pending"),
                                     dict,
                                 )
                                 and not metadata.get("ssot_promotion_ready")
                             )
-                            else ()
+                            else (
+                                version_family_tags[
+                                    Populators._version_family(filepath)
+                                ],
+                            )
                         )
                     ),
                 }
