@@ -1540,16 +1540,21 @@ class GitMetadataRepository:
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
             promotion = file_metadata.get("ssot_promotion_pending")
-            if not isinstance(promotion, dict):
+            promotion_ready = bool(file_metadata.get("ssot_promotion_ready"))
+            if not isinstance(promotion, dict) and not promotion_ready:
                 raise GitMetadataConflict("No pending SSOT copy exists")
-            target_filepath = promotion.get("target_filepath")
+            target_filepath = (
+                promotion.get("target_filepath")
+                if isinstance(promotion, dict)
+                else self._ssot_target_filepath(filepath)
+            )
             if not isinstance(target_filepath, str) or not target_filepath:
                 raise GitMetadataError("Pending SSOT copy target is invalid")
             target_metadata = files.get(target_filepath)
             if (
                 isinstance(target_metadata, dict)
                 and str(target_metadata.get("status", "")).casefold() == "ssot"
-            ):
+            ) or Path(target_filepath).is_file():
                 raise GitMetadataConflict(
                     "The SSOT copy already exists and cannot be discarded"
                 )

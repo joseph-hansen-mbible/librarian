@@ -911,27 +911,46 @@ class GitFileMethods:
             for promotion in getattr(self, "_ssot_copy_commands", {}).values()
             if isinstance(promotion, dict)
         }
-        for filepath, metadata in sorted(files.items(), key=lambda entry: str(entry[0]).casefold()):
+        active_copy_targets = {
+            promotion.get("target_filepath")
+            for promotion in getattr(self, "_ssot_copy_commands", {}).values()
+            if isinstance(promotion, dict)
+        }
+        for filepath, metadata in sorted(
+            files.items(), key=lambda entry: str(entry[0]).casefold()
+        ):
             if not isinstance(filepath, str) or not isinstance(metadata, dict):
                 continue
             promotion = metadata.get("ssot_promotion_pending")
-            if not isinstance(promotion, dict):
+            promotion_ready = bool(metadata.get("ssot_promotion_ready"))
+            if not isinstance(promotion, dict) and not promotion_ready:
                 continue
-            target_filepath = promotion.get("target_filepath")
+            try:
+                target_filepath = (
+                    promotion.get("target_filepath")
+                    if isinstance(promotion, dict)
+                    else GitMetadataRepository._ssot_target_filepath(filepath)
+                )
+            except ValueError:
+                target_filepath = None
             if not isinstance(target_filepath, str) or not target_filepath:
-                continue
+                target_filepath = "Unknown SSOT target"
             target_metadata = files.get(target_filepath)
             target_exists = (
                 isinstance(target_metadata, dict)
                 and str(target_metadata.get("status", "")).casefold() == "ssot"
             ) or Path(target_filepath).is_file()
-            in_progress = promotion.get("promotion_id") in active_promotion_ids
+            promotion_id = (
+                promotion.get("promotion_id") if isinstance(promotion, dict) else None
+            )
+            in_progress = (
+                promotion_id in active_promotion_ids
+                or target_filepath in active_copy_targets
+            )
             row_state = (
                 "SSOT copy exists"
                 if target_exists
-                else "Copy in progress"
-                if in_progress
-                else "Ready to discard"
+                else "Copy in progress" if in_progress else "Ready to discard"
             )
             item_id = str(len(pending_by_item))
             tree.insert(
@@ -943,8 +962,12 @@ class GitFileMethods:
             pending_by_item[item_id] = {
                 "filepath": filepath,
                 "target_filepath": target_filepath,
-                "promotion_id": promotion.get("promotion_id"),
-                "can_discard": not target_exists and not in_progress,
+                "promotion_id": promotion_id,
+                "can_discard": (
+                    target_filepath != "Unknown SSOT target"
+                    and not target_exists
+                    and not in_progress
+                ),
             }
 
         if not pending_by_item:
@@ -962,8 +985,7 @@ class GitFileMethods:
         def update_selection(_event=None):
             selected = tree.selection()
             can_discard = bool(
-                selected
-                and pending_by_item.get(selected[0], {}).get("can_discard")
+                selected and pending_by_item.get(selected[0], {}).get("can_discard")
             )
             discard_button.configure(state="normal" if can_discard else "disabled")
 
