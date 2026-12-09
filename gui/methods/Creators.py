@@ -61,6 +61,10 @@ class CreatorsMaintab:
             label="Cleanup Deleted Files",
             command=ref._cleanup_deleted_files,
         )
+        fixes_menu.add_command(
+            label="Discard Pending SSOT Copies",
+            command=ref._discard_pending_ssot_copies,
+        )
         tools_menu.add_command(
             label="Show Approval Log",
             command=ref._show_approval_log,

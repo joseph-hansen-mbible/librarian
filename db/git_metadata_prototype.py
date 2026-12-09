@@ -1525,6 +1525,63 @@ class GitMetadataRepository:
     transact_withdraw_ssot_unlock = transact_withdraw_ssot_promotion
     transact_reject_ssot_unlock = transact_reject_ssot_promotion
 
+    def transact_discard_pending_ssot_copy(self, operation_id, artist, filepath):
+        artist = str(artist).strip()
+        filepath = str(filepath).strip()
+        if not artist or not filepath:
+            raise ValueError("Artist and filepath must not be empty")
+        discarded_at = datetime.now(timezone.utc).isoformat()
+
+        def discard(state):
+            files = state.setdefault("files", {})
+            if not isinstance(files, dict):
+                raise GitMetadataError("Files metadata must be a JSON object")
+            file_metadata = files.get(filepath)
+            if not isinstance(file_metadata, dict):
+                raise GitMetadataConflict("Unknown Blender file")
+            promotion = file_metadata.get("ssot_promotion_pending")
+            if not isinstance(promotion, dict):
+                raise GitMetadataConflict("No pending SSOT copy exists")
+            target_filepath = promotion.get("target_filepath")
+            if not isinstance(target_filepath, str) or not target_filepath:
+                raise GitMetadataError("Pending SSOT copy target is invalid")
+            target_metadata = files.get(target_filepath)
+            if (
+                isinstance(target_metadata, dict)
+                and str(target_metadata.get("status", "")).casefold() == "ssot"
+            ):
+                raise GitMetadataConflict(
+                    "The SSOT copy already exists and cannot be discarded"
+                )
+
+            history = file_metadata.get("ssot_promotion_history")
+            if not isinstance(history, list):
+                raise GitMetadataError("SSOT promotion history must be a JSON array")
+            request_id = file_metadata.get("ssot_promotion_request_id")
+            request_record = next(
+                (
+                    item
+                    for item in history
+                    if isinstance(item, dict) and item.get("request_id") == request_id
+                ),
+                None,
+            )
+            if request_record is None:
+                raise GitMetadataError("SSOT promotion request history is missing")
+            request_record["status"] = "discarded"
+            request_record["discarded_by"] = artist
+            request_record["discarded_at"] = discarded_at
+            request_record["discarded_target_filepath"] = target_filepath
+            file_metadata["ssot_promotion_requested"] = False
+            file_metadata["ssot_promotion_approval_names"] = []
+            file_metadata["ssot_promotion_rejection_names"] = []
+            file_metadata["ssot_promotion_approvals"] = 0
+            file_metadata["ssot_promotion_ready"] = False
+            file_metadata.pop("ssot_promotion_pending", None)
+            return target_filepath
+
+        return self.transact(operation_id, discard)
+
     def transact_complete_ssot_copy(
         self,
         operation_id,

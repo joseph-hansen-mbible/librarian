@@ -844,6 +844,177 @@ class GitFileMethods:
             command=popup.destroy,
         ).pack(side="right", padx=(0, 6))
 
+    def _discard_pending_ssot_copies(self):
+        if self.repository is None or not self.selected_who:
+            messagebox.showerror(
+                "Pending SSOT copies unavailable",
+                "Connect to Git and select your artist identity first.",
+                parent=self.main_window,
+            )
+            return
+        try:
+            state = self.repository.read()
+        except (GitMetadataError, OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not load pending SSOT copies",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+        self._state = state
+        files = state.get("files", {})
+        if not isinstance(files, dict):
+            files = {}
+
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Discard Pending SSOT Copies")
+        popup.geometry("760x380")
+        popup.minsize(580, 280)
+        popup.transient(self.main_window)
+        body = ttk.Frame(popup, padding=10)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                "Discarding removes a pending copy reservation and its active "
+                "approvals. It does not delete files."
+            ),
+            wraplength=720,
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
+        table_frame = ttk.Frame(body)
+        table_frame.pack(fill="both", expand=True)
+        tree = ttk.Treeview(
+            table_frame,
+            columns=("wip", "ssot", "state"),
+            show="headings",
+            selectmode="browse",
+        )
+        tree.heading("wip", text="WIP File")
+        tree.heading("ssot", text="SSOT Target")
+        tree.heading("state", text="State")
+        tree.column("wip", width=260, stretch=True)
+        tree.column("ssot", width=260, stretch=True)
+        tree.column("state", width=150, stretch=False)
+        scrollbar = ttk.Scrollbar(
+            table_frame,
+            orient="vertical",
+            command=tree.yview,
+        )
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        pending_by_item = {}
+        active_promotion_ids = {
+            promotion.get("promotion_id")
+            for promotion in getattr(self, "_ssot_copy_commands", {}).values()
+            if isinstance(promotion, dict)
+        }
+        for filepath, metadata in sorted(files.items(), key=lambda entry: str(entry[0]).casefold()):
+            if not isinstance(filepath, str) or not isinstance(metadata, dict):
+                continue
+            promotion = metadata.get("ssot_promotion_pending")
+            if not isinstance(promotion, dict):
+                continue
+            target_filepath = promotion.get("target_filepath")
+            if not isinstance(target_filepath, str) or not target_filepath:
+                continue
+            target_metadata = files.get(target_filepath)
+            target_exists = (
+                isinstance(target_metadata, dict)
+                and str(target_metadata.get("status", "")).casefold() == "ssot"
+            ) or Path(target_filepath).is_file()
+            in_progress = promotion.get("promotion_id") in active_promotion_ids
+            row_state = (
+                "SSOT copy exists"
+                if target_exists
+                else "Copy in progress"
+                if in_progress
+                else "Ready to discard"
+            )
+            item_id = str(len(pending_by_item))
+            tree.insert(
+                "",
+                "end",
+                iid=item_id,
+                values=(filepath, target_filepath, row_state),
+            )
+            pending_by_item[item_id] = {
+                "filepath": filepath,
+                "target_filepath": target_filepath,
+                "promotion_id": promotion.get("promotion_id"),
+                "can_discard": not target_exists and not in_progress,
+            }
+
+        if not pending_by_item:
+            ttk.Label(body, text="No pending SSOT copies.").pack(
+                anchor="w",
+                pady=(8, 0),
+            )
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(8, 0))
+        discard_button = ttk.Button(buttons, text="Discard Selected", state="disabled")
+        discard_button.pack(side="left")
+        ttk.Button(buttons, text="Close", command=popup.destroy).pack(side="right")
+
+        def update_selection(_event=None):
+            selected = tree.selection()
+            can_discard = bool(
+                selected
+                and pending_by_item.get(selected[0], {}).get("can_discard")
+            )
+            discard_button.configure(state="normal" if can_discard else "disabled")
+
+        def discard_selected():
+            selected = tree.selection()
+            if not selected:
+                return
+            item = pending_by_item.get(selected[0])
+            if not isinstance(item, dict) or not item.get("can_discard"):
+                return
+            if not messagebox.askyesno(
+                "Discard Pending SSOT Copy",
+                (
+                    f"Discard the pending SSOT copy for "
+                    f"{Path(item['filepath']).name} and clear its approvals? "
+                    "No files will be deleted."
+                ),
+                parent=popup,
+            ):
+                return
+            if Path(item["target_filepath"]).is_file():
+                messagebox.showerror(
+                    "SSOT copy appeared",
+                    "The SSOT target now exists. Refresh and verify it before retrying.",
+                    parent=popup,
+                )
+                return
+            try:
+                self.repository.transact_discard_pending_ssot_copy(
+                    uuid4().hex,
+                    self.selected_who,
+                    item["filepath"],
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not discard pending SSOT copy",
+                    str(error),
+                    parent=popup,
+                )
+                return
+            popup.destroy()
+            self.refresh_git_state(show_errors=False)
+            messagebox.showinfo(
+                "Pending SSOT copy discarded",
+                "The pending copy reservation and active approvals were cleared.",
+                parent=self.main_window,
+            )
+
+        tree.bind("<<TreeviewSelect>>", update_selection)
+        discard_button.configure(command=discard_selected)
+
     def _submit_ssot_promotion_request(self, filepath):
         try:
             self.repository.transact_request_ssot_promotion(
