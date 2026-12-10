@@ -763,6 +763,16 @@ class Populators:
                     else ""
                 )
                 r["values"] = tuple(u)
+        
+        # remove rows that aren't mine if ref.recent_files_mine_only
+        if getattr(ref, "recent_files_mine_only", None) and ref.recent_files_mine_only.get():
+            selected_who = getattr(ref, "selected_who", None)
+            if selected_who is not None:
+                rows = [
+                    row
+                    for row in (rows or [])
+                    if len(row.get("values", [])) > 1 and row["values"][1] == selected_who
+                ]
 
         treeview = ref.recent_files_treeview
         selection = treeview.selection()

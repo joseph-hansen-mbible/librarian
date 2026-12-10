@@ -38,6 +38,7 @@ SSOT_CHECKLISTS = {
         "No overlapping UVs per material": False,
         "Minimal UV stretch": False,
         "Model has at most two materials": False,
+        "Model uses real-world scale": False,
     },
     BlenderFileActions.CHARACTER_RIG.value: {
         "Rig is properly named through ARP": False,
@@ -50,6 +51,7 @@ SSOT_CHECKLISTS = {
         "All deformations are believable": False,
         "Eyes and jawbone move correctly with bones": False,
         "All rig tests have passed": False,
+        "Rig is unscaled": False,
     },
     BlenderFileActions.PROP.value: {
         "Both object and data blocks are properly named": False,
@@ -70,6 +72,7 @@ SSOT_CHECKLISTS = {
         "No overlapping UVs per material": False,
         "Minimal UV stretch": False,
         "Model has at most two materials": False,
+        "Model uses real-world scale": False,
     },
     BlenderFileActions.GRAYBOX.value: {
         "Layout matches animatic": False,

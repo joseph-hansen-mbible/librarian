@@ -1,10 +1,17 @@
 # Changelog
 
 ## Fossa 2.5 (in dev)
-### Bug Fixes
-- [x] "Show Only Mine" checkbox for recent files wasn't being used on updates, just first population
 
-----------------
+-------
+
+## Fossa 2.4.6
+
+### Bug Fixes
+
+- [x] "Show Only Mine" checkbox for recent files wasn't being used on updates, just first population
+- [x] Discard Pending SSOT Copies for edge cases where the SSOT file was deleted pre-2.4.5
+- [x] Fixed shot numbering convention
+---
 
 ## Fossa 2.4.5
 

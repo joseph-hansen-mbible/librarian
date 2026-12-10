@@ -99,14 +99,14 @@ class ProjectStructureActions:
                 parent=e.dialog,
             )
             return
-        name = e.prompt_name("Add Shot", "Shot name (XX or XXY):")
+        name = e.prompt_name("Add Shot", "Shot name (XXXX):")
         if name is None:
             return
         name = name.strip()
         if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
             messagebox.showerror(
                 "Invalid shot",
-                "Shot names must be XX or XXY, with XX from 01 to 99 and Y uppercase.",
+                "Shot names must be 4-digit numbers.",
                 parent=e.dialog,
             )
             return
@@ -131,14 +131,14 @@ class ProjectStructureActions:
         selected = e.selected_value(e.shot_listbox)
         if level is None or selected is None:
             return
-        name = e.prompt_name("Rename Shot", "Shot name (XX or XXY):", selected)
+        name = e.prompt_name("Rename Shot", "Shot name (XXXX):", selected)
         if name is None:
             return
         name = name.strip()
         if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
             messagebox.showerror(
                 "Invalid shot",
-                "Shot names must be XX or XXY, with XX from 01 to 99 and Y uppercase.",
+                "Shot names must be 4-digit numbers.",
                 parent=e.dialog,
             )
             return
@@ -456,7 +456,7 @@ class ProjectStructureActions:
             return
         raw = e.prompt_bulk(
             "Bulk Add Shots",
-            "Enter one shot per line (XX or XXY):",
+            "Enter one shot per line (XXXX):",
         )
         if raw is None:
             return
@@ -466,7 +466,7 @@ class ProjectStructureActions:
         for line_number, name in ProjectStructureDialogs.bulk_lines(raw):
             if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
                 errors.append(
-                    f"Line {line_number}: {name!r} is not XX or XXY (01-99)."
+                    f"Line {line_number}: {name!r} is not a 4-digit number."
                 )
             elif name in known:
                 errors.append(

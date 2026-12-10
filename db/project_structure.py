@@ -14,7 +14,7 @@ class ProjectStructure:
         }
     )
     SCENE_NUMBER_PATTERN = re.compile(r"(?:0[1-9]|[1-9][0-9])")
-    SHOT_NAME_PATTERN = re.compile(r"(?:0[1-9]|[1-9][0-9])[A-Z]?")
+    SHOT_NAME_PATTERN = re.compile(r"^\d{4}$")
     PROJECT_CODE_PATTERN = re.compile(r"[A-Za-z]{2,5}")
     REQUIRED_APPROVALS = 2
     PROJECT_FILE_EXTENSIONS = frozenset({".pdf", ".ai", ".fadein"})
@@ -109,7 +109,7 @@ class ProjectStructure:
                     or cls.SHOT_NAME_PATTERN.fullmatch(shot) is None
                 ):
                     raise ValueError(
-                        f"Shot names must be XX or XXY, with XX from 01 to 99 and Y uppercase: {shot!r}"
+                        f"Shot names must be XXXX: {shot!r}"
                     )
                 if shot in seen_shots:
                     raise ValueError(f"Shot {shot!r} is duplicated in level {name!r}")
