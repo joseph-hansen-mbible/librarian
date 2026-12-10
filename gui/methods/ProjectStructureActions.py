@@ -456,7 +456,7 @@ class ProjectStructureActions:
             return
         raw = e.prompt_bulk(
             "Bulk Add Shots",
-            "Enter one shot per line (XX or XXY):",
+            "Enter one shot per line (XXXX):",
         )
         if raw is None:
             return
@@ -466,7 +466,7 @@ class ProjectStructureActions:
         for line_number, name in ProjectStructureDialogs.bulk_lines(raw):
             if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
                 errors.append(
-                    f"Line {line_number}: {name!r} is not XX or XXY (01-99)."
+                    f"Line {line_number}: {name!r} is not a 4-digit number."
                 )
             elif name in known:
                 errors.append(
