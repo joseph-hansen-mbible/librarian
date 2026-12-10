@@ -99,14 +99,14 @@ class ProjectStructureActions:
                 parent=e.dialog,
             )
             return
-        name = e.prompt_name("Add Shot", "Shot name (XX or XXY):")
+        name = e.prompt_name("Add Shot", "Shot name (XXXX):")
         if name is None:
             return
         name = name.strip()
         if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
             messagebox.showerror(
                 "Invalid shot",
-                "Shot names must be XX or XXY, with XX from 01 to 99 and Y uppercase.",
+                "Shot names must be 4-digit numbers.",
                 parent=e.dialog,
             )
             return
@@ -131,14 +131,14 @@ class ProjectStructureActions:
         selected = e.selected_value(e.shot_listbox)
         if level is None or selected is None:
             return
-        name = e.prompt_name("Rename Shot", "Shot name (XX or XXY):", selected)
+        name = e.prompt_name("Rename Shot", "Shot name (XXXX):", selected)
         if name is None:
             return
         name = name.strip()
         if ProjectStructure.SHOT_NAME_PATTERN.fullmatch(name) is None:
             messagebox.showerror(
                 "Invalid shot",
-                "Shot names must be XX or XXY, with XX from 01 to 99 and Y uppercase.",
+                "Shot names must be 4-digit numbers.",
                 parent=e.dialog,
             )
             return
