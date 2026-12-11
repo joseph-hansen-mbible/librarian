@@ -17,6 +17,16 @@ class GitFileMethods:
         r"^(?P<prefix>.+_)(?P<version>\d+)(?P<suffix>\.blend)$",
         re.IGNORECASE,
     )
+
+    @staticmethod
+    def _can_start_pending_ssot_copy(metadata, selected_who):
+        if not isinstance(metadata, dict) or not selected_who:
+            return False
+        promotion = metadata.get("ssot_promotion_pending")
+        if not isinstance(promotion, dict):
+            return False
+        requester = metadata.get("ssot_promotion_requested_by")
+        return selected_who == requester or promotion.get("approved_by") == selected_who
     INCREMENTAL_METADATA_FIELDS = (
         "project_name",
         "project_code",
@@ -271,7 +281,7 @@ class GitFileMethods:
             if can_withdraw:
                 promotion_button_text = "Withdraw SSOT Request"
                 promotion_button_state = "normal"
-            elif promotion.get("approved_by") == self.selected_who:
+            elif self._can_start_pending_ssot_copy(metadata, self.selected_who):
                 promotion_button_text = "Create SSOT Copy"
                 promotion_button_state = "normal" if blender_path else "disabled"
             else:
@@ -667,6 +677,12 @@ class GitFileMethods:
                 parent=self.main_window,
             )
             return
+        promotion = metadata.get("ssot_promotion_pending")
+        if isinstance(promotion, dict):
+            if self._can_start_pending_ssot_copy(metadata, self.selected_who):
+                self._start_ssot_copy(promotion)
+                return
+
         if (
             metadata.get("ssot_promotion_requested")
             or isinstance(metadata.get("ssot_promotion_pending"), dict)
@@ -704,12 +720,6 @@ class GitFileMethods:
                 "Your SSOT request was withdrawn and its approvals were cleared.",
                 parent=self.main_window,
             )
-            return
-
-        promotion = metadata.get("ssot_promotion_pending")
-        if isinstance(promotion, dict):
-            if promotion.get("approved_by") == self.selected_who:
-                self._start_ssot_copy(promotion)
             return
         if metadata.get("ssot_promotion_requested"):
             self._show_ssot_promotion_review(filepath, metadata)
