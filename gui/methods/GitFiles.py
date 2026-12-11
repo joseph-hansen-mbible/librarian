@@ -271,7 +271,10 @@ class GitFileMethods:
             if can_withdraw:
                 promotion_button_text = "Withdraw SSOT Request"
                 promotion_button_state = "normal"
-            elif promotion.get("approved_by") == self.selected_who:
+            elif (
+                promotion.get("approved_by") == self.selected_who
+                or requester == self.selected_who
+            ):
                 promotion_button_text = "Create SSOT Copy"
                 promotion_button_state = "normal" if blender_path else "disabled"
             else:
