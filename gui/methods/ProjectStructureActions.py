@@ -123,6 +123,7 @@ class ProjectStructureActions:
             if item["name"] == level["name"]
         )
         next_scene["shots"].append(name)
+        next_scene["shots"] = ProjectStructure.SortShots(next_scene["shots"])
         e.persist_draft(updated, level["name"], name)
 
     def rename_shot(self):
@@ -155,6 +156,7 @@ class ProjectStructureActions:
             if item["name"] == level["name"]
         )
         next_scene["shots"][next_scene["shots"].index(selected)] = name
+        next_scene["shots"] = ProjectStructure.SortShots(next_scene["shots"])
         e.persist_draft(updated, level["name"], name)
 
     def remove_shot(self):
@@ -491,6 +493,7 @@ class ProjectStructureActions:
             if item["name"] == level["name"]
         )
         next_scene["shots"].extend(additions)
+        next_scene["shots"] = ProjectStructure.SortShots(next_scene["shots"])
         e.persist_draft(updated, level["name"], additions[0])
 
     def _show_bulk_errors(self, kind, errors):

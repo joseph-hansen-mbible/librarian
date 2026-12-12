@@ -65,7 +65,7 @@ class CreatorsProjectDetails:
                 else level["name"]
             )
             ref.project_scene_listbox.insert(tk.END, display_name)
-            for shot in level["shots"]:
+            for shot in ProjectStructure.SortShots(level["shots"]):
                 ref.project_shot_listbox.insert(
                     tk.END,
                     f'{level["name"]} / {shot}',

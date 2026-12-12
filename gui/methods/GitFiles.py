@@ -19,14 +19,44 @@ class GitFileMethods:
     )
 
     @staticmethod
-    def _can_start_pending_ssot_copy(metadata, selected_who):
+    def _pending_ssot_promotion_for_artist(metadata, selected_who):
         if not isinstance(metadata, dict) or not selected_who:
+            return None
+        promotion = metadata.get("ssot_promotion_pending")
+        if not isinstance(promotion, dict):
+            return None
+        requester = metadata.get("ssot_promotion_requested_by")
+        if selected_who == requester or promotion.get("approved_by") == selected_who:
+            return promotion
+        return None
+
+    @staticmethod
+    def _can_start_pending_ssot_copy(metadata, selected_who):
+        return (
+            GitFileMethods._pending_ssot_promotion_for_artist(metadata, selected_who)
+            is not None
+        )
+
+    def _maybe_auto_start_pending_ssot_copy(self, filepath, metadata=None):
+        if self.repository is None or not self.selected_who or not filepath:
+            return False
+        if metadata is None:
+            files = self._state.get("files", {}) if isinstance(self._state, dict) else {}
+            metadata = files.get(filepath, {}) if isinstance(files, dict) else {}
+        if not isinstance(metadata, dict):
             return False
         promotion = metadata.get("ssot_promotion_pending")
         if not isinstance(promotion, dict):
             return False
-        requester = metadata.get("ssot_promotion_requested_by")
-        return selected_who == requester or promotion.get("approved_by") == selected_who
+        if not self._can_start_pending_ssot_copy(metadata, self.selected_who):
+            return False
+        if any(
+            item.get("promotion_id") == promotion.get("promotion_id")
+            for item in self._ssot_copy_commands.values()
+        ):
+            return False
+        self._start_ssot_copy(promotion)
+        return True
     INCREMENTAL_METADATA_FIELDS = (
         "project_name",
         "project_code",
