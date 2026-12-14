@@ -15,7 +15,7 @@ class References:
     # basically a global manager
     def __init__(self):
         pass
-
+    
     def load_persistence(self):
         preferences_path = self._preferences_path()
         if preferences_path.exists():
@@ -33,6 +33,13 @@ class References:
             selected_font
             if isinstance(selected_font, str) and selected_font.strip()
             else "Helvetica"
+        )
+        
+        selected_notes_emoji = data.get("selected_notes_emoji", "📝")
+        self.selected_notes_emoji = (
+            selected_notes_emoji
+            if isinstance(selected_notes_emoji, str) and selected_notes_emoji.strip()
+            else "📝"
         )
 
         if not isinstance(network_base_path, str):
@@ -100,6 +107,12 @@ class References:
 
     def _set_selected_who(self, data):
         selected_who = data.get("who_am_i")
+        selected_emoji = data.get("selected_notes_emoji", "📝")
+        self.selected_notes_emoji = (
+            selected_emoji
+            if isinstance(selected_emoji, str) and selected_emoji.strip()
+            else "📝"
+        )
         self.selected_who = (
             selected_who
             if isinstance(selected_who, str) and selected_who in self.who.options
@@ -113,7 +126,7 @@ class References:
     def _read_preferences(self):
         preferences_path = self._preferences_path()
         if not preferences_path.exists():
-            return {"fontsize": 0, "selected_font": "Helvetica"}
+            return {"fontsize": 0, "selected_font": "Helvetica", "selected_notes_emoji": "📝"}
         with preferences_path.open(mode="r", encoding="utf-8") as file:
             data = json.load(file)
         if not isinstance(data, dict):
@@ -347,6 +360,16 @@ class References:
         self.selected_font = font_name
         self._apply_selected_font()
         self.save_selected_font(font_name)
+    
+    def _set_notes_emoji(self, emoji):
+        self.selected_notes_emoji = emoji
+        self.save_selected_notes_emoji(emoji)
+        self.refresh_git_state()
+        
+    def save_selected_notes_emoji(self, emoji):
+        data = self._read_preferences()
+        data["selected_notes_emoji"] = emoji
+        self._write_preferences(data)
 
     def _apply_selected_font(self):
         font_name = self.selected_font

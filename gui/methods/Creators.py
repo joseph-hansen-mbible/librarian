@@ -28,10 +28,20 @@ class CreatorsMaintab:
         )
         font_menu = tk.Menu(appearance_menu, tearoff=False)
         for font_name in sorted(tkfont.families()):
-            font_menu.add_command(
-                label=font_name, command=lambda name=font_name: ref.change_font(name)
+            font_menu.add_radiobutton(
+                label=font_name, command=lambda name=font_name: ref.change_font(name), variable=ref.selected_font, value=font_name
             )
         appearance_menu.add_cascade(label="Font", menu=font_menu)
+        
+        notes_emoji_menu = tk.Menu(appearance_menu, tearoff=False)
+        notes_emoji_menu.add_radiobutton(label="📝", command=lambda: ref._set_notes_emoji("📝"), variable=ref.selected_notes_emoji, value="📝")
+        notes_emoji_menu.add_radiobutton(label="🗒️", command=lambda: ref._set_notes_emoji("🗒️"), variable=ref.selected_notes_emoji, value="🗒️")
+        notes_emoji_menu.add_radiobutton(label="📃", command=lambda: ref._set_notes_emoji("📃"), variable=ref.selected_notes_emoji, value="📃")
+        notes_emoji_menu.add_radiobutton(label="✏️", command=lambda: ref._set_notes_emoji("✏️"), variable=ref.selected_notes_emoji, value="✏️")
+        notes_emoji_menu.add_radiobutton(label="🟨", command=lambda: ref._set_notes_emoji("🟨"), variable=ref.selected_notes_emoji, value="🟨")
+        notes_emoji_menu.add_radiobutton(label="🟡", command=lambda: ref._set_notes_emoji("🟡"), variable=ref.selected_notes_emoji, value="🟡")
+        
+        appearance_menu.add_cascade(label="Notes Emoji", menu=notes_emoji_menu)
 
         menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
         settings_menu = tk.Menu(menu_bar, tearoff=False)

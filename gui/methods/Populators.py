@@ -112,7 +112,7 @@ class Populators:
         )
 
     @staticmethod
-    def git_file_rows(state, show_checklist_percentages=False):
+    def git_file_rows(selected_notes_emoji, state, show_checklist_percentages=False):
         artists = state.get("artists", {})
         files = state.get("files", {})
         if not isinstance(artists, dict):
@@ -256,7 +256,7 @@ class Populators:
                     "filepath": filepath,
                     "metadata": row_metadata,
                     "values": (
-                        details if not has_notes else details + " 📝",
+                        details if not has_notes else details + " " + selected_notes_emoji,
                         str(project_name or ""),
                         version,
                         display_action,
@@ -305,7 +305,7 @@ class Populators:
                         "checked_out_by": owner,
                         "metadata": row_metadata,
                         "values": (
-                            Path(filepath).name if not has_notes else Path(filepath).name + " 📝",
+                            Path(filepath).name if not has_notes else Path(filepath).name + " " + selected_notes_emoji,
                             artist,
                             Populators.format_recent_open_date(
                                 recent_metadata.get("opened_at")

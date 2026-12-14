@@ -122,7 +122,7 @@ class FossaApp(
         )
         self.command_status_var = tk.StringVar(value="")
         self.update_status_bar = self._update_status_bar
-
+        
         build_git_interface(self)
         if repository is not None:
             self._start_bridge_processor()

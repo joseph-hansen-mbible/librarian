@@ -171,6 +171,7 @@ class GitStateMethods:
         self._state = state
         Populators.populate_project_listbox(self, project_models)
         current, all_files, recent = Populators.git_file_rows(
+            self.selected_notes_emoji,
             state,
             self.show_checklist_percentages_var.get(),
         )
