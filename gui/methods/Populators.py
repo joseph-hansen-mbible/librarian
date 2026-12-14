@@ -248,12 +248,15 @@ class Populators:
                     metadata.get("ssot_promotion_requested", False)
                 ),
             }
+                    
+            has_notes = metadata.get("notes", "") != ""
+            
             all_rows.append(
                 {
                     "filepath": filepath,
                     "metadata": row_metadata,
                     "values": (
-                        details,
+                        details if not has_notes else details + " 📝",
                         str(project_name or ""),
                         version,
                         display_action,
@@ -302,7 +305,7 @@ class Populators:
                         "checked_out_by": owner,
                         "metadata": row_metadata,
                         "values": (
-                            Path(filepath).name,
+                            Path(filepath).name if not has_notes else Path(filepath).name + " 📝",
                             artist,
                             Populators.format_recent_open_date(
                                 recent_metadata.get("opened_at")

@@ -184,6 +184,7 @@ def _BuildBlenderFileListRows(ref, database):
     all_paths = set(file_records)
     all_paths.update(filepath for filepath, _artist in recent_entries)
     all_files_rows = []
+    
     for filepath in sorted(all_paths, key=str.casefold):
         metadata = file_records.get(filepath, {})
         project_name = metadata.get("project_name", "")
@@ -219,7 +220,7 @@ def _BuildBlenderFileListRows(ref, database):
         version = metadata.get("version", "")
         if isinstance(version, int):
             version = f"{version:02d}"
-
+        
         all_files_rows.append(
             {
                 "filepath": filepath,
