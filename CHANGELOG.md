@@ -2,7 +2,7 @@
 
 ## Fossa 2.5 (in dev)
 ### Bug Fixes
-- [ ] SSOT Files aren't created after approvals
+- [x] SSOT Files aren't created after approvals
 - [x] Shots aren't sorted alphabetically
 -------
 
