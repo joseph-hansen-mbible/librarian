@@ -274,7 +274,7 @@ class CreatorsMaintab:
     @staticmethod
     def create_recent_files_frame(parent):
         recent_files_frame = ttk.Frame(parent)
-        recent_files_frame.grid(row=0, column=1, sticky="nsew", padx=(2, 5), pady=5)
+        recent_files_frame.grid(row=0, column=1, columnspan=2, sticky="nsew", padx=(2, 5), pady=5)
         return recent_files_frame
 
     @staticmethod
@@ -374,10 +374,6 @@ class CreatorsMaintab:
             padx=5,
             pady=5,
         )
-        locks_frame_label = ttk.Label(
-            locks_frame, text="SSOT/WIP", font=parent.ref.command_font, anchor="n"
-        )
-        locks_frame_label.pack(side="top", pady=5)
         return locks_frame
 
     @staticmethod
@@ -628,10 +624,10 @@ class CreatorsMaintab:
             background="#082f4f",
             foreground="#ffffff",
         )
-        treeview.column("Status", width=60, stretch=False)
-        treeview.column("Date", width=80, stretch=True)
-        treeview.column("Artist", width=110, minwidth=70, stretch=False)
-        treeview.column("File", width=240, minwidth=180, stretch=True)
+        treeview.column("Status", width=80, stretch=False)
+        treeview.column("Date", width=160, stretch=False)
+        treeview.column("Artist", width=150, stretch=False)
+        treeview.column("File", width=200, stretch=True)
         for column in columns:
             treeview.heading(
                 column,
