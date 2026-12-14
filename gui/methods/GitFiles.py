@@ -53,6 +53,7 @@ class GitFileMethods:
         files = self._state.get("files", {})
         if not isinstance(files, dict):
             return
+        pending = []
         for filepath, metadata in sorted(
             files.items(),
             key=lambda item: str(item[0]).casefold(),
@@ -69,7 +70,92 @@ class GitFileMethods:
                 for item in self._ssot_copy_commands.values()
             ):
                 continue
+            pending.append((filepath, promotion))
+        if not pending:
+            return
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Resume Pending SSOT Copies")
+        popup.geometry("760x380")
+        popup.minsize(580, 280)
+        popup.transient(self.main_window)
+        body = ttk.Frame(popup, padding=10)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                "Resume a pending SSOT promotion only when the approval state is ready. "
+                "This does not change metadata or approval results; it only starts the pending copy."
+            ),
+            wraplength=720,
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
+        tree = ttk.Treeview(
+            body,
+            columns=("wip", "ssot", "state"),
+            show="headings",
+            selectmode="browse",
+        )
+        tree.heading("wip", text="WIP File")
+        tree.heading("ssot", text="SSOT Target")
+        tree.heading("state", text="State")
+        tree.column("wip", width=260, stretch=True)
+        tree.column("ssot", width=260, stretch=True)
+        tree.column("state", width=150, stretch=False)
+        scrollbar = ttk.Scrollbar(
+            body,
+            orient="vertical",
+            command=tree.yview,
+        )
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        pending_by_item = {}
+        for filepath, promotion in pending:
+            target_filepath = promotion.get("target_filepath")
+            if not isinstance(target_filepath, str):
+                target_filepath = "Unknown SSOT target"
+            item_id = str(len(pending_by_item))
+            tree.insert(
+                "",
+                "end",
+                iid=item_id,
+                values=(filepath, target_filepath, "Ready to resume"),
+            )
+            pending_by_item[item_id] = {
+                "filepath": filepath,
+                "promotion": promotion,
+            }
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(8, 0))
+        resume_button = ttk.Button(buttons, text="Resume Selected", state="disabled")
+        resume_button.pack(side="left")
+        ttk.Button(buttons, text="Close", command=popup.destroy).pack(side="right")
+
+        def update_selection(_event=None):
+            selected = tree.selection()
+            can_resume = bool(
+                selected and pending_by_item.get(selected[0], {}).get("promotion")
+            )
+            resume_button.configure(state="normal" if can_resume else "disabled")
+
+        tree.bind("<<TreeviewSelect>>", update_selection)
+
+        def resume_selected():
+            selected = tree.selection()
+            if not selected:
+                return
+            item = pending_by_item.get(selected[0])
+            if not isinstance(item, dict):
+                return
+            promotion = item["promotion"]
+            if not isinstance(promotion, dict):
+                return
+            popup.destroy()
             self._start_ssot_copy(promotion)
+
+        resume_button.configure(command=resume_selected)
+        tree.selection_set(tree.get_children()[0])
+        update_selection()
 
     def _maybe_auto_start_pending_ssot_copy(self, filepath, metadata=None):
         if self.repository is None or not self.selected_who or not filepath:

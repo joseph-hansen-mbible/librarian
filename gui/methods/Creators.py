@@ -65,6 +65,10 @@ class CreatorsMaintab:
             label="Discard Pending SSOT Copies",
             command=ref._discard_pending_ssot_copies,
         )
+        fixes_menu.add_command(
+            label="Resume Pending SSOT Copies",
+            command=ref._resume_pending_ssot_copies,
+        )
         tools_menu.add_command(
             label="Show Approval Log",
             command=ref._show_approval_log,
