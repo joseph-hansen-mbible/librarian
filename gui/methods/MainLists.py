@@ -220,6 +220,9 @@ def _BuildBlenderFileListRows(ref, database):
         if isinstance(version, int):
             version = f"{version:02d}"
 
+        
+        has_notes = metadata.get("notes", "")
+        print(f"filepath: {filepath}, has_notes: {has_notes}")
         all_files_rows.append(
             {
                 "filepath": filepath,
