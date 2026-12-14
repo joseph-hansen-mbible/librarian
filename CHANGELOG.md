@@ -4,6 +4,10 @@
 ### Bug Fixes
 - [x] SSOT Files aren't created after approvals
 - [x] Shots aren't sorted alphabetically
+
+### UI Improvements
+#### All Files
+- [x] Hide WIP files if there's a SSOT version (#36). Checkbox- on by default
 -------
 
 ## Fossa 2.4.6

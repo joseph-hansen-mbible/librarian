@@ -453,6 +453,7 @@ class CreatorsMaintab:
         ref.all_files_filter_entry.pack(side="left", fill="x", expand=True)
         ttk.Label(filter_frame, text="Type:").pack(side="left", padx=(8, 4))
         ref.all_files_type_filter_var = tk.StringVar(value="All types")
+        
         ref.all_files_type_filter = ttk.Combobox(
             filter_frame,
             textvariable=ref.all_files_type_filter_var,
@@ -472,6 +473,7 @@ class CreatorsMaintab:
             pady=(0, 5),
         )
         ref.all_files_latest_only_var = tk.BooleanVar(ref, value=True)
+        ref.no_wip_for_ssot_var = tk.BooleanVar(ref, value=True)
         ttk.Checkbutton(
             filter_options_frame,
             text="Show only latest version of each file",
@@ -479,6 +481,13 @@ class CreatorsMaintab:
             command=lambda: Filters.filter_all_files_treeview(ref),
             takefocus=0,
         ).pack(side="left")
+        ttk.Checkbutton(
+            filter_options_frame,
+            text="Hide WIP files when an SSOT file exists",
+            variable=ref.no_wip_for_ssot_var,
+            command=lambda: Filters.filter_all_files_treeview(ref),
+            takefocus=0,
+        ).pack(side="left", padx=(8, 0))
 
         treeview = ttk.Treeview(
             ref.locks_frame,
