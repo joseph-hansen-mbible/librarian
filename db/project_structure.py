@@ -19,6 +19,12 @@ class ProjectStructure:
     REQUIRED_APPROVALS = 2
     PROJECT_FILE_EXTENSIONS = frozenset({".pdf", ".ai", ".fadein"})
 
+    @staticmethod
+    def SortShots(shots):
+        if not isinstance(shots, list):
+            return shots
+        return sorted(shots, key=lambda shot: int(shot))
+
     @classmethod
     def ValidateProjectCode(cls, project_code, allow_empty=True):
         if not isinstance(project_code, str):
@@ -119,7 +125,7 @@ class ProjectStructure:
                 {
                     "name": name,
                     "subtitle": subtitle.strip(),
-                    "shots": normalized_shots,
+                    "shots": cls.SortShots(normalized_shots),
                     "settings": cls._NormalizeNames(settings, "Setting"),
                 }
             )
@@ -184,7 +190,7 @@ class ProjectStructure:
                     {
                         "name": name,
                         "subtitle": level.get("subtitle", ""),
-                        "shots": level.get("shots", []),
+                        "shots": cls.SortShots(level.get("shots", [])),
                         "settings": level.get("settings", []),
                     }
                 )
@@ -198,7 +204,7 @@ class ProjectStructure:
                 {
                     "name": f"{next_number:02}",
                     "subtitle": level.get("subtitle") or name.strip(),
-                    "shots": level.get("shots", []),
+                        "shots": cls.SortShots(level.get("shots", [])),
                     "settings": level.get("settings", []),
                 }
             )

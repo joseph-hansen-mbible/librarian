@@ -28,10 +28,20 @@ class CreatorsMaintab:
         )
         font_menu = tk.Menu(appearance_menu, tearoff=False)
         for font_name in sorted(tkfont.families()):
-            font_menu.add_command(
-                label=font_name, command=lambda name=font_name: ref.change_font(name)
+            font_menu.add_radiobutton(
+                label=font_name, command=lambda name=font_name: ref.change_font(name), variable=ref.selected_font, value=font_name
             )
         appearance_menu.add_cascade(label="Font", menu=font_menu)
+        
+        notes_emoji_menu = tk.Menu(appearance_menu, tearoff=False)
+        notes_emoji_menu.add_radiobutton(label="📝", command=lambda: ref._set_notes_emoji("📝"), variable=ref.selected_notes_emoji, value="📝")
+        notes_emoji_menu.add_radiobutton(label="🗒️", command=lambda: ref._set_notes_emoji("🗒️"), variable=ref.selected_notes_emoji, value="🗒️")
+        notes_emoji_menu.add_radiobutton(label="📃", command=lambda: ref._set_notes_emoji("📃"), variable=ref.selected_notes_emoji, value="📃")
+        notes_emoji_menu.add_radiobutton(label="✏️", command=lambda: ref._set_notes_emoji("✏️"), variable=ref.selected_notes_emoji, value="✏️")
+        notes_emoji_menu.add_radiobutton(label="🟨", command=lambda: ref._set_notes_emoji("🟨"), variable=ref.selected_notes_emoji, value="🟨")
+        notes_emoji_menu.add_radiobutton(label="🟡", command=lambda: ref._set_notes_emoji("🟡"), variable=ref.selected_notes_emoji, value="🟡")
+        
+        appearance_menu.add_cascade(label="Notes Emoji", menu=notes_emoji_menu)
 
         menu_bar.add_cascade(label="Appearance", menu=appearance_menu)
         settings_menu = tk.Menu(menu_bar, tearoff=False)
@@ -64,6 +74,10 @@ class CreatorsMaintab:
         fixes_menu.add_command(
             label="Discard Pending SSOT Copies",
             command=ref._discard_pending_ssot_copies,
+        )
+        fixes_menu.add_command(
+            label="Resume Pending SSOT Copies",
+            command=ref._resume_pending_ssot_copies,
         )
         tools_menu.add_command(
             label="Show Approval Log",
@@ -270,7 +284,7 @@ class CreatorsMaintab:
     @staticmethod
     def create_recent_files_frame(parent):
         recent_files_frame = ttk.Frame(parent)
-        recent_files_frame.grid(row=0, column=1, sticky="nsew", padx=(2, 5), pady=5)
+        recent_files_frame.grid(row=0, column=1, columnspan=2, sticky="nsew", padx=(2, 5), pady=5)
         return recent_files_frame
 
     @staticmethod
@@ -370,10 +384,6 @@ class CreatorsMaintab:
             padx=5,
             pady=5,
         )
-        locks_frame_label = ttk.Label(
-            locks_frame, text="SSOT/WIP", font=parent.ref.command_font, anchor="n"
-        )
-        locks_frame_label.pack(side="top", pady=5)
         return locks_frame
 
     @staticmethod
@@ -453,6 +463,7 @@ class CreatorsMaintab:
         ref.all_files_filter_entry.pack(side="left", fill="x", expand=True)
         ttk.Label(filter_frame, text="Type:").pack(side="left", padx=(8, 4))
         ref.all_files_type_filter_var = tk.StringVar(value="All types")
+        
         ref.all_files_type_filter = ttk.Combobox(
             filter_frame,
             textvariable=ref.all_files_type_filter_var,
@@ -472,6 +483,7 @@ class CreatorsMaintab:
             pady=(0, 5),
         )
         ref.all_files_latest_only_var = tk.BooleanVar(ref, value=True)
+        ref.no_wip_for_ssot_var = tk.BooleanVar(ref, value=True)
         ttk.Checkbutton(
             filter_options_frame,
             text="Show only latest version of each file",
@@ -479,6 +491,13 @@ class CreatorsMaintab:
             command=lambda: Filters.filter_all_files_treeview(ref),
             takefocus=0,
         ).pack(side="left")
+        ttk.Checkbutton(
+            filter_options_frame,
+            text="Hide WIP files when an SSOT file exists",
+            variable=ref.no_wip_for_ssot_var,
+            command=lambda: Filters.filter_all_files_treeview(ref),
+            takefocus=0,
+        ).pack(side="left", padx=(8, 0))
 
         treeview = ttk.Treeview(
             ref.locks_frame,
@@ -615,10 +634,10 @@ class CreatorsMaintab:
             background="#082f4f",
             foreground="#ffffff",
         )
-        treeview.column("Status", width=60, stretch=False)
-        treeview.column("Date", width=80, stretch=True)
-        treeview.column("Artist", width=110, minwidth=70, stretch=False)
-        treeview.column("File", width=240, minwidth=180, stretch=True)
+        treeview.column("Status", width=80, stretch=False)
+        treeview.column("Date", width=160, stretch=False)
+        treeview.column("Artist", width=150, stretch=False)
+        treeview.column("File", width=200, stretch=True)
         for column in columns:
             treeview.heading(
                 column,

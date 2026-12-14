@@ -477,10 +477,11 @@ class ProjectStructureEditor:
         )
         if level is None:
             return
-        for shot in level["shots"]:
+        ordered_shots = ProjectStructure.SortShots(level["shots"])
+        for shot in ordered_shots:
             self.shot_listbox.insert(tk.END, shot)
-        if shot_name in level["shots"]:
-            index = level["shots"].index(shot_name)
+        if shot_name in ordered_shots:
+            index = ordered_shots.index(shot_name)
             self.shot_listbox.selection_set(index)
             self.shot_listbox.activate(index)
 

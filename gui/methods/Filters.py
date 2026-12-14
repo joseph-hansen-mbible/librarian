@@ -221,7 +221,8 @@ class Filters:
                     latest_by_family[family] = candidate
             latest_items.update(
                 candidate[2] for candidate in latest_by_family.values()
-            )
+            ) 
+            
         previously_detached = ref.all_files_detached_item_ids.copy()
         visible_items = set(treeview.get_children(""))
         all_items = previously_detached | visible_items
@@ -245,7 +246,17 @@ class Filters:
             else:
                 if item not in previously_detached:
                     treeview.detach(item)
-                ref.all_files_detached_item_ids.add(item)
+                    ref.all_files_detached_item_ids.add(item)
+            
+            no_wip_for_ssot_var = getattr(ref, "no_wip_for_ssot_var", None)
+            no_wip_for_ssot = (
+                no_wip_for_ssot_var.get() if no_wip_for_ssot_var is not None else False
+            )
+            if no_wip_for_ssot and len(values) > 4:
+                if values[4] == "2/2 ✓":
+                    if item not in previously_detached:
+                        treeview.detach(item)
+                        ref.all_files_detached_item_ids.add(item)
 
     @staticmethod
     def sort_all_files_treeview(ref, column, reverse):

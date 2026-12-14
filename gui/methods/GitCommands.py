@@ -363,6 +363,7 @@ class GitCommandMethods:
                     f"Blender opened {Path(open_request['filepath']).name}."
                 )
                 self.refresh_git_state(show_errors=False)
+                self._maybe_auto_start_pending_ssot_copy(open_request["filepath"])
                 return
             if ssot_promotion is not None:
                 if (
