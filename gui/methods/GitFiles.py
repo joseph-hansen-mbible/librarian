@@ -25,6 +25,16 @@ class GitFileMethods:
         promotion = metadata.get("ssot_promotion_pending")
         if not isinstance(promotion, dict):
             return None
+        approvals = metadata.get("ssot_promotion_approval_names", [])
+        if not isinstance(approvals, list):
+            approvals = []
+        approval_count = metadata.get("ssot_promotion_approvals", len(approvals))
+        if not isinstance(approval_count, int) or isinstance(approval_count, bool):
+            approval_count = sum(
+                1 for name in approvals if isinstance(name, str)
+            )
+        if approval_count >= 2:
+            return promotion
         requester = metadata.get("ssot_promotion_requested_by")
         if selected_who == requester or promotion.get("approved_by") == selected_who:
             return promotion
@@ -36,6 +46,30 @@ class GitFileMethods:
             GitFileMethods._pending_ssot_promotion_for_artist(metadata, selected_who)
             is not None
         )
+
+    def _resume_pending_ssot_copies(self):
+        if self.repository is None or not self.selected_who or not isinstance(self._state, dict):
+            return
+        files = self._state.get("files", {})
+        if not isinstance(files, dict):
+            return
+        for filepath, metadata in sorted(
+            files.items(),
+            key=lambda item: str(item[0]).casefold(),
+        ):
+            if not isinstance(filepath, str) or not isinstance(metadata, dict):
+                continue
+            promotion = metadata.get("ssot_promotion_pending")
+            if not isinstance(promotion, dict):
+                continue
+            if not self._can_start_pending_ssot_copy(metadata, self.selected_who):
+                continue
+            if any(
+                item.get("promotion_id") == promotion.get("promotion_id")
+                for item in self._ssot_copy_commands.values()
+            ):
+                continue
+            self._start_ssot_copy(promotion)
 
     def _maybe_auto_start_pending_ssot_copy(self, filepath, metadata=None):
         if self.repository is None or not self.selected_who or not filepath:

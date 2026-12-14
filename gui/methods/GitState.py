@@ -190,6 +190,7 @@ class GitStateMethods:
         if check_approvals:
             self._check_project_approvals()
         self._update_file_buttons()
+        self._resume_pending_ssot_copies()
         self._check_scheduled_pending_approvals()
 
     def _clear_resolved_project_drafts(self, projects):
