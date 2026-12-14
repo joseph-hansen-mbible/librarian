@@ -1,6 +1,24 @@
 # Changelog
 
 ## Fossa 2.5 (in dev)
+### UI Improvements
+#### General
+- [x] Files with notes have 📝 icon 
+----------
+
+## Fossa 2.4.7
+
+### Bug Fixes
+- [x] SSOT Files aren't created after approvals
+- [x] Shots aren't sorted alphabetically
+- [x] Fixed evil permanent banana problem
+
+### UI Improvements
+#### General
+- [x] Fix widths of Currently Checked Out and Recent Files: 1:2 instead of 1:1 
+#### All Files
+- [x] Hide WIP files if there's a SSOT version (#36). Checkbox- on by default
+- [x] Remove useless label
 
 -------
 
