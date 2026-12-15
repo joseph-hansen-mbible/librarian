@@ -13,7 +13,7 @@ from fossa_blender.local_bridge import LocalMetadataBridge
 from gui.methods.BlenderActions import _BlenderFileMetadata
 from gui.methods.Populators import Populators
 from gui.methods.GitConfig import PROJECT_ROOT
-from gui.objects.BlenderFile import BlenderFile
+from gui.objects.BlenderFile import GRAYBOX_PHASE_ACTIONS, BlenderFile
 
 
 class GitCommandMethods:
@@ -70,6 +70,15 @@ class GitCommandMethods:
                     raise ValueError("Choose a setting before continuing.")
             if action in Populators.SHOT_ACTIONS and shot == "Shot":
                 raise ValueError("Choose a shot before continuing.")
+            level_ready = (
+                selected_level is not None
+                and selected_level.get("grayboxing_ready", False) is True
+            )
+            if action in GRAYBOX_PHASE_ACTIONS and not level_ready:
+                raise ValueError(
+                    "This level is not ready for the Grayboxing Phase. "
+                    "Request approval for 'Ready for Grayboxing Phase' first."
+                )
             if not self.blender_ready:
                 raise ValueError("Choose a valid Blender executable in Settings.")
             if self.repository is None:
@@ -98,6 +107,7 @@ class GitCommandMethods:
             )
             file_metadata = _BlenderFileMetadata(blender_file, project)
             file_metadata["project_code"] = project.project_code
+            file_metadata["grayboxing_ready"] = level_ready
             if not filepath.is_absolute():
                 raise ValueError("The project directory must be an absolute path.")
             if filepath.exists():

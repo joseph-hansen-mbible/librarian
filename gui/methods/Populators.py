@@ -7,7 +7,11 @@ import tkinter as tk
 from tkinter import ttk
 
 from db.project_structure import ProjectStructure
-from gui.objects.BlenderFile import BlenderFileActions, infer_file_metadata
+from gui.objects.BlenderFile import (
+    GRAYBOX_PHASE_ACTIONS,
+    BlenderFileActions,
+    infer_file_metadata,
+)
 from gui.objects.Project import Project, Status
 from methods.Filters import Filters
 
