@@ -92,6 +92,7 @@ class ProjectStructure:
             subtitle = level.get("subtitle", "")
             shots = level.get("shots")
             settings = level.get("settings", [])
+            grayboxing_ready = level.get("grayboxing_ready", False)
             if (
                 not isinstance(name, str)
                 or cls.SCENE_NUMBER_PATTERN.fullmatch(name) is None
@@ -103,6 +104,10 @@ class ProjectStructure:
                 raise ValueError(f"Shots for level {name!r} must be a JSON array")
             if not isinstance(settings, list):
                 raise ValueError(f"Settings for level {name!r} must be a JSON array")
+            if not isinstance(grayboxing_ready, bool):
+                raise ValueError(
+                    f"Grayboxing readiness for level {name!r} must be true or false"
+                )
             if name in seen_scenes:
                 raise ValueError(f"Level {name!r} is duplicated")
             seen_scenes.add(name)
@@ -127,6 +132,7 @@ class ProjectStructure:
                     "subtitle": subtitle.strip(),
                     "shots": cls.SortShots(normalized_shots),
                     "settings": cls._NormalizeNames(settings, "Setting"),
+                    "grayboxing_ready": grayboxing_ready,
                 }
             )
 
@@ -192,6 +198,7 @@ class ProjectStructure:
                         "subtitle": level.get("subtitle", ""),
                         "shots": cls.SortShots(level.get("shots", [])),
                         "settings": level.get("settings", []),
+                        "grayboxing_ready": level.get("grayboxing_ready", False),
                     }
                 )
                 continue
@@ -206,6 +213,7 @@ class ProjectStructure:
                     "subtitle": level.get("subtitle") or name.strip(),
                         "shots": cls.SortShots(level.get("shots", [])),
                     "settings": level.get("settings", []),
+                    "grayboxing_ready": level.get("grayboxing_ready", False),
                 }
             )
             used_numbers.add(f"{next_number:02}")

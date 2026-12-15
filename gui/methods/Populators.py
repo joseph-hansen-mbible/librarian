@@ -7,7 +7,11 @@ import tkinter as tk
 from tkinter import ttk
 
 from db.project_structure import ProjectStructure
-from gui.objects.BlenderFile import BlenderFileActions, infer_file_metadata
+from gui.objects.BlenderFile import (
+    GRAYBOX_PHASE_ACTIONS,
+    BlenderFileActions,
+    infer_file_metadata,
+)
 from gui.objects.Project import Project, Status
 from methods.Filters import Filters
 
@@ -510,17 +514,7 @@ class Populators:
 
     @staticmethod
     def initialize_command_bar(ref):
-        menu = ref.command_action_optionbox["menu"]
-        menu.delete(0, tk.END)
-        menu.add_command(
-            label="Action",
-            command=tk._setit(ref.command_action_var, "Action"),
-        )
-        for action in Populators.ACTIONS:
-            menu.add_command(
-                label=action,
-                command=tk._setit(ref.command_action_var, action),
-            )
+        Populators.populate_command_action_menu(ref)
         ref.command_action_var.trace_add(
             "write",
             lambda *_: Populators.update_command_action_fields(ref),
@@ -535,6 +529,35 @@ class Populators:
         )
         Populators.populate_command_structure_optionboxes(ref)
         Populators.update_command_action_fields(ref)
+
+    @staticmethod
+    def available_command_actions(level):
+        if level is not None and level.get("grayboxing_ready", False):
+            return Populators.ACTIONS
+        return tuple(
+            action
+            for action in Populators.ACTIONS
+            if action not in GRAYBOX_PHASE_ACTIONS
+        )
+
+    @staticmethod
+    def populate_command_action_menu(ref):
+        actions = Populators.available_command_actions(
+            Populators.selected_command_level(ref)
+        )
+        menu = ref.command_action_optionbox["menu"]
+        menu.delete(0, tk.END)
+        menu.add_command(
+            label="Action",
+            command=tk._setit(ref.command_action_var, "Action"),
+        )
+        for action in actions:
+            menu.add_command(
+                label=action,
+                command=tk._setit(ref.command_action_var, action),
+            )
+        if ref.command_action_var.get() not in actions:
+            ref.command_action_var.set("Action")
 
     @staticmethod
     def _populate_optionbox(ref, optionbox, variable, placeholder, options):

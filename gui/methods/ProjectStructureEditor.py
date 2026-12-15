@@ -284,6 +284,13 @@ class ProjectStructureEditor:
             self.actions.rename_setting,
             self.actions.remove_setting,
         )
+        self.grayboxing_ready_button = ttk.Button(
+            frames["scenes"],
+            text="Ready for Grayboxing Phase",
+            command=self._request_grayboxing_ready,
+            state="disabled",
+        )
+        self.grayboxing_ready_button.pack(fill="x", padx=5, pady=(0, 5))
         self.scene_listbox.bind(
             "<<ListboxSelect>>",
             self._on_level_selected,
@@ -505,6 +512,49 @@ class ProjectStructureEditor:
         scene_name = level["name"] if level is not None else None
         self._refresh_shots(scene_name)
         self._refresh_settings(scene_name)
+        self._refresh_grayboxing_button()
+
+    def _refresh_grayboxing_button(self):
+        level = self.selected_scene()
+        approved = level is not None and any(
+            approved_level["name"] == level["name"]
+            and approved_level.get("grayboxing_ready", False)
+            for approved_level in self.project.scenes
+        )
+        if level is None:
+            self.grayboxing_ready_button.configure(
+                text="Ready for Grayboxing Phase",
+                state="disabled",
+            )
+        elif approved:
+            self.grayboxing_ready_button.configure(
+                text="Grayboxing Ready",
+                state="disabled",
+            )
+        else:
+            self.grayboxing_ready_button.configure(
+                text="Ready for Grayboxing Phase",
+                state="normal",
+            )
+
+    def _request_grayboxing_ready(self):
+        level = self.selected_scene()
+        if level is None:
+            return
+        updated = deepcopy(self.draft)
+        for scene in updated["scenes"]:
+            if scene["name"] == level["name"]:
+                scene["grayboxing_ready"] = True
+        if not self.persist_draft(
+            updated,
+            level["name"],
+            self.selected_value(self.shot_listbox),
+            self.selected_value(self.character_listbox),
+            self.selected_value(self.prop_listbox),
+            self.selected_value(self.setting_listbox),
+        ):
+            return
+        self._submit_for_approval()
 
     def _refresh_lists(
         self,
@@ -549,6 +599,7 @@ class ProjectStructureEditor:
             index = self.draft["props"].index(prop_name)
             self.prop_listbox.selection_set(index)
             self.prop_listbox.activate(index)
+        self._refresh_grayboxing_button()
 
     def prompt_name(self, title, prompt, initial_value=""):
         return ProjectStructureDialogs.prompt_text(
