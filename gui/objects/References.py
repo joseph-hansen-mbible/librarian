@@ -2,6 +2,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import Menu, ttk
+from tkinter import messagebox
 import tkinter.font as tkFont
 import json
 from platformdirs import PlatformDirs
@@ -300,6 +301,12 @@ class References:
         ref.main_window.minsize(1200, 550)
 
         ref.save_font_size(1)
+        
+        messagebox.showinfo(
+            "Restart Fossa recommended",
+            "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
+            parent=self.main_window,
+        )
 
     def decrease_font_size(self):
         ref = self
@@ -356,6 +363,13 @@ class References:
         ref.main_window.minsize(1200, 550)
 
         ref.save_font_size(-1)
+        
+        messagebox.showinfo(
+            "Restart Fossa recommended",
+            "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
+            parent=self.main_window,
+        )
+
 
     def change_font(self, font_name):
         self.selected_font = font_name
