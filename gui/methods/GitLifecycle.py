@@ -54,8 +54,7 @@ def build_git_interface(ref):
     ref.command_bar_frame = Creators.create_command_entry_frame(
         ref.main_content_left_frame
     )
-    Creators.fill_command_entry_frame(ref)
-    ref.command_execute_button.configure(command=ref._execute_command)
+
     ref.current_files_frame = Creators.create_current_files_frame(
         ref.main_content_left_frame
     )
@@ -101,11 +100,17 @@ def build_git_interface(ref):
     Populators.initialize_git_status_bar(ref)
 
     Populators.populate_project_listbox(ref, [])
-    Populators.initialize_command_bar(ref)
     Populators.populate_recent_files_treeview(ref)
     Populators.populate_current_files_table(ref)
     Populators.populate_locks_treeview(ref)
+    
     ref.load_persistence()
+    
+    Creators.fill_command_entry_frame(ref)
+    Populators.initialize_command_bar(ref)
+
+    ref.command_execute_button.configure(command=ref._execute_command)
+    
     if ref.selected_who is None:
         CreatorsSettings.create_settings_who_frame(ref)
         Populators.populate_who_listbox(ref, ref.who)

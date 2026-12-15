@@ -87,6 +87,7 @@ class References:
         )
         self._set_selected_who(data)
         font_size_ticks = data.get("fontsize", 0)
+        self.font_size = font_size_ticks
         self._loading_persistence = True
         try:
             for _ in range(

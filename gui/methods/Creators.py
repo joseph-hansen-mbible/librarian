@@ -150,7 +150,6 @@ class CreatorsMaintab:
 
     @staticmethod
     def fill_command_entry_frame(ref):
-        # Keep the action on its own row so project and target selectors fit below it.
         style = ttk.Style(ref.command_bar_frame)
         command_font = ref.command_font
         style.configure("CommandBar.TLabel", font=command_font)
@@ -161,7 +160,27 @@ class CreatorsMaintab:
         ref.command_action_row.pack(side="top", fill="x", anchor="w")
         ref.command_details_row = ttk.Frame(ref.command_bar_frame)
         ref.command_details_row.pack(side="top", fill="x", anchor="w", pady=(5, 0))
+        
+        ref.command_third_row = ttk.Frame(ref.command_bar_frame)
+        ref.command_fourth_row = ttk.Frame(ref.command_bar_frame)
+        
+        print(ref.font_size)
+        if ref.font_size < 2:
+            CreatorsMaintab.fill_command_entry_frame_small_text_size(ref)
+        else:
+            ref.command_third_row.pack(side="top", fill="x", anchor="w", pady=(5, 0))
+            ref.command_fourth_row.pack(side="top", fill="x", anchor="w", pady=(5, 0))
+            CreatorsMaintab.fill_command_entry_frame_large_text_size(ref)
+            # add a third and fourth row for big text size. Have to split methods because 
+            # apparently Tkinter does NOT like conditional packing. So I'm packing everything 
+            # twice but only showing one of them
 
+    @staticmethod
+    def fill_command_entry_frame_small_text_size(ref):
+        # For small text sizes:
+        # First row: action and project
+        # Second row: details and execute button
+        command_font = ref.command_font
         action_label = ttk.Label(
             ref.command_action_row,
             text="I want to",
@@ -262,6 +281,115 @@ class CreatorsMaintab:
             ref.command_setting_optionbox,
         ):
             optionbox["menu"].configure(font=command_font)
+            
+    @staticmethod
+    def fill_command_entry_frame_large_text_size(ref):
+        # For large text sizes:
+        # First row: action
+        # Second row: project 
+        # Third row: details and execute button
+        command_font = ref.command_font
+        action_label = ttk.Label(
+            ref.command_action_row,
+            text="I want to",
+            style="CommandBar.TLabel",
+            font=command_font,
+        )
+        action_label.pack(side="left", padx=5)
+        ref.command_action_var = tk.StringVar(value="Action")
+        ref.command_action_optionbox = ttk.OptionMenu(
+            ref.command_action_row,
+            ref.command_action_var,
+            "Action",
+            "Action",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_action_optionbox.pack(side="left", padx=5)
+        second_command_label = ttk.Label(
+            ref.command_details_row,
+            text="in",
+            style="CommandBar.TLabel",
+            font=command_font,
+        )
+        second_command_label.pack(side="left", padx=5)
+        ref.command_project_var = tk.StringVar(value="Project")
+        ref.command_project_optionbox = ttk.OptionMenu(
+            ref.command_details_row,
+            ref.command_project_var,
+            "Project",
+            "Project",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_project_optionbox.pack(side="left", padx=5)
+        ref.command_target_label = ttk.Label(
+            ref.command_third_row,
+            text="for",
+            style="CommandBar.TLabel",
+            font=command_font,
+        )
+        ref.command_target_label.pack(side="left", padx=5)
+        ref.command_character_var = tk.StringVar(value="Character")
+        ref.command_character_optionbox = ttk.OptionMenu(
+            ref.command_third_row,
+            ref.command_character_var,
+            "Character",
+            "Character",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_character_optionbox.pack(side="left", padx=5)
+        ref.command_prop_var = tk.StringVar(value="Prop")
+        ref.command_prop_optionbox = ttk.OptionMenu(
+            ref.command_third_row,
+            ref.command_prop_var,
+            "Prop",
+            "Prop",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_prop_optionbox.pack(side="left", padx=5)
+        ref.command_scene_var = tk.StringVar(value="Level")
+        ref.command_scene_optionbox = ttk.OptionMenu(
+            ref.command_third_row,
+            ref.command_scene_var,
+            "Level",
+            "Level",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_scene_optionbox.pack(side="left", padx=5)
+        ref.command_shot_var = tk.StringVar(value="Shot")
+        ref.command_shot_optionbox = ttk.OptionMenu(
+            ref.command_third_row,
+            ref.command_shot_var,
+            "Shot",
+            "Shot",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_shot_optionbox.pack(side="left", padx=5)
+        ref.command_setting_var = tk.StringVar(value="Setting")
+        ref.command_setting_optionbox = ttk.OptionMenu(
+            ref.command_third_row,
+            ref.command_setting_var,
+            "Setting",
+            "Setting",
+            style="CommandBar.TMenubutton",
+        )
+        ref.command_setting_optionbox.pack(side="left", padx=5)
+        ref.command_execute_button = ttk.Button(
+            ref.command_fourth_row,
+            text="Go",
+            style="Go.TButton",
+        )
+        ref.command_execute_button.pack(side="left", padx=5)
+        for optionbox in (
+            ref.command_action_optionbox,
+            ref.command_project_optionbox,
+            ref.command_character_optionbox,
+            ref.command_prop_optionbox,
+            ref.command_scene_optionbox,
+            ref.command_shot_optionbox,
+            ref.command_setting_optionbox,
+        ):
+            optionbox["menu"].configure(font=command_font)
+        
 
     @staticmethod
     def create_current_files_frame(parent):
