@@ -748,7 +748,7 @@ class CreatorsMaintab:
 
     @staticmethod
     def create_recent_files_treeview(ref):
-        columns = ("File", "Artist", "Date", "Status")
+        columns = ("File", "Artist", "Date")
         treeview = ttk.Treeview(
             ref.recent_files_tree_frame,
             columns=columns,
@@ -762,7 +762,6 @@ class CreatorsMaintab:
             background="#082f4f",
             foreground="#ffffff",
         )
-        treeview.column("Status", width=80, stretch=False)
         treeview.column("Date", width=160, stretch=False)
         treeview.column("Artist", width=150, stretch=False)
         treeview.column("File", width=200, stretch=True)

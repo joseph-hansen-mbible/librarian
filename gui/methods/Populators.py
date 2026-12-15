@@ -737,6 +737,7 @@ class Populators:
             for r in rows:
                 t = r.get("values", [])
                 u = list(t)
+                u = u[:-1] # remove status column
                 u[2] = (
                     datetime.strptime(u[2], "%Y-%m-%d %H:%M").strftime(
                         "%b. %d %I:%M %p"
