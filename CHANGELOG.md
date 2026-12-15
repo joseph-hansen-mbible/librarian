@@ -16,6 +16,12 @@
 ### UI Improvements
 #### General
 - [x] Fix widths of Currently Checked Out and Recent Files: 1:2 instead of 1:1 
+- [x] Split command row into four on very large text sizes 
+    - _This works up to 16pt, which is **massive**. Anything larger than that will probably break the layout in different ways._
+
+#### Recent Files
+- [x] Remove redundant Status column
+
 #### All Files
 - [x] Hide WIP files if there's a SSOT version (#36). Checkbox- on by default
 - [x] Remove useless label
