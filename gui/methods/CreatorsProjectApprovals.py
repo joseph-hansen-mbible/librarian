@@ -187,5 +187,15 @@ class CreatorsProjectApprovals:
                 lines.append(f"+ Shot {shot} in Level {scene_name}")
             for shot in sorted(old_shots - new_shots):
                 lines.append(f"- Shot {shot} in Level {scene_name}")
+            old_ready = old_scene.get("grayboxing_ready", False)
+            new_ready = new_scene.get("grayboxing_ready", False)
+            if new_ready and not old_ready:
+                lines.append(
+                    f"+ Ready for Grayboxing Phase: Level {scene_name}"
+                )
+            elif old_ready and not new_ready:
+                lines.append(
+                    f"- Ready for Grayboxing Phase: Level {scene_name}"
+                )
 
         return "\n".join(lines) if lines else "No differences."
