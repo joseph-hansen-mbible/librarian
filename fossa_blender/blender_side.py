@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -11,6 +12,7 @@ from bpy.app.handlers import persistent
 CHECKOUT_RESPONSE_TIMEOUT_SECONDS = 15.0
 BRIDGE_PENDING_POLL_INTERVAL_SECONDS = 0.25
 POWERSAVE_CHECKOUT_STATE_KEY = "fossa_checkout_state"
+POWERSAVE_SAVE_NEW_KEY = "fossa_save_new_file"
 GRAYBOX_PHASE_ACTIONS = frozenset(
     {
         "Graybox",
@@ -38,13 +40,16 @@ STATE = {
     "notes": "",
     "sync_status": "synced",
     "sync_error": "",
+    "increment_warning": "",
     "unsynced_requests": set(),
     "loading_metadata": False,
     "metadata_timer": False,
+    "metadata_dirty": False,
     "pending": {},
     "checkin_requests": {},
     "checkout_started_at": 0.0,
     "load_snapshot": None,
+    "load_generation": 0,
     "increment_request": "",
     "increment_save_pending": "",
     "power_save_increment_failed_target": "",
@@ -95,7 +100,17 @@ def _is_local_copy(filepath):
 
 
 def _powersave_checkout_state():
+    if (
+        STATE["checkout"] in {"checked_out", "unmanaged"}
+        and STATE["filepath"] != _current_filepath()
+    ):
+        return "checkout_pending"
     return STATE["checkout"]
+
+
+def _warn_increment(message):
+    STATE["increment_warning"] = message
+    print(f"Fossa: {message}", file=sys.stderr)
 
 
 def _current_filepath():
@@ -176,10 +191,18 @@ def _enqueue(action, payload, retry_offline=False):
             STATE["pending"][request_id][key] = value
     if action == "checkout":
         STATE["pending"][request_id]["started_at"] = time.monotonic()
+        STATE["pending"][request_id]["load_generation"] = STATE["load_generation"]
     elif action == "checkin":
         filepath = payload.get("filepath")
         if isinstance(filepath, str):
             STATE["checkin_requests"][filepath] = request_id
+    elif action == "increment":
+        STATE["pending"][request_id].update(
+            already_saved=payload.get("already_saved") is True,
+            checklist=payload.get("checklist"),
+            notes=payload.get("notes"),
+            load_generation=STATE["load_generation"],
+        )
     return request_id
 
 
@@ -227,7 +250,10 @@ def _queue_file_metadata():
 
 
 def _schedule_metadata_write(_self=None, _context=None):
-    if STATE["loading_metadata"] or STATE["metadata_timer"]:
+    if STATE["loading_metadata"]:
+        return
+    STATE["metadata_dirty"] = True
+    if STATE["metadata_timer"]:
         return
     STATE["metadata_timer"] = True
 
@@ -239,30 +265,43 @@ def _schedule_metadata_write(_self=None, _context=None):
     bpy.app.timers.register(flush, first_interval=0.5)
 
 
-def _close_unchecked_file(message):
-    STATE["sync_error"] = message
+def _warn_unchecked_file(message):
+    STATE["sync_error"] = (
+        f"{message} The file remains open to protect unsaved work. "
+        "Do not overwrite it; save a separate recovery copy."
+    )
     STATE["checkout"] = "failed"
     STATE["checkout_started_at"] = 0.0
+    print(STATE["sync_error"], file=sys.stderr)
+    return False
+
+
+def _save_new_file(target):
+    """Reserve a new filename before asking Blender to write it."""
+    filepaths = bpy.context.preferences.filepaths
+    save_version = filepaths.save_version
+    fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    os.close(fd)
     try:
-        result = bpy.ops.wm.read_homefile(use_empty=True)
-    except RuntimeError as error:
-        close_error = str(error)
-    else:
-        close_error = (
-            ""
-            if "FINISHED" in result and not _current_filepath()
-            else f"Blender returned {result} and left the file open"
-        )
-    if close_error:
-        STATE["sync_error"] = (
-            f"{message} Blender could not close the unchecked file: {close_error}. "
-            "Do not edit it."
-        )
-        print(STATE["sync_error"], file=sys.stderr)
-        return False
-    STATE["checkout"] = "failed"
-    STATE["filepath"] = ""
-    return True
+        # The reserved placeholder must not replace an existing .blend1 backup.
+        filepaths.save_version = 0
+        return bpy.ops.wm.save_as_mainfile(filepath=str(target))
+    finally:
+        filepaths.save_version = save_version
+
+
+def _powersave_unmanaged(target):
+    source = _current_filepath()
+    target_path = Path(target)
+    if (
+        _powersave_checkout_state() != "unmanaged"
+        or not source
+        or not target_path.is_absolute()
+        or target_path.parent.resolve() != Path(source).parent
+        or target_path.suffix.casefold() != ".blend"
+    ):
+        raise RuntimeError("The PowerSave file or Fossa checkout state changed")
+    return _save_new_file(target_path)
 
 
 def _process_open_file_command(command_id, command, bridge):
@@ -330,7 +369,7 @@ def _process_ssot_copy_command(command_id, command, bridge):
         if scene is None:
             raise RuntimeError("Blender did not load a scene from the SSOT source")
         scene["_fossa_ssot_promotion_id"] = promotion_id
-        save_result = bpy.ops.wm.save_as_mainfile(filepath=str(target_path))
+        save_result = _save_new_file(target_path)
         if "FINISHED" not in save_result:
             raise RuntimeError(
                 f"Blender did not save the SSOT copy: {save_result}"
@@ -368,6 +407,10 @@ def _process_launch_command():
         return
 
     try:
+        if getattr(bpy.data, "is_dirty", False):
+            raise RuntimeError(
+                "Blender has unsaved changes; the Fossa file command was not run"
+            )
         if command["action"] == "open_file":
             _process_open_file_command(command_id, command, bridge)
             return
@@ -435,7 +478,7 @@ def _process_launch_command():
                 item.name = name
                 item.checked = checked
 
-        result = bpy.ops.wm.save_as_mainfile(filepath=str(target))
+        result = _save_new_file(target)
         if "FINISHED" not in result:
             raise RuntimeError(f"Blender did not save the new file: {result}")
         if file_metadata is not None:
@@ -526,9 +569,10 @@ def _handle_response(request_id, request, response):
                 filepath
                 and filepath == STATE["filepath"]
                 and filepath == _current_filepath()
+                and request.get("load_generation") == STATE["load_generation"]
             ):
                 if response.get("managed") is True:
-                    _close_unchecked_file(
+                    _warn_unchecked_file(
                         f"Fossa checkout failed for {Path(filepath).name}: {error}"
                     )
                 else:
@@ -543,7 +587,11 @@ def _handle_response(request_id, request, response):
             if request.get("already_saved"):
                 source = request.get("source_filepath")
                 target = request.get("target_filepath")
-                if source == STATE["filepath"] and target == _current_filepath():
+                if (
+                    request.get("load_generation") == STATE["load_generation"]
+                    and source == STATE["filepath"]
+                    and target == _current_filepath()
+                ):
                     STATE["checkout"] = "increment_save_failed"
                     STATE["power_save_increment_failed_target"] = target or ""
                     STATE["sync_error"] = (
@@ -552,26 +600,29 @@ def _handle_response(request_id, request, response):
                         "out; close Blender to release it."
                     )
                 elif source:
-                    try:
-                        _queue_checkin(
-                            source,
-                            request.get("checklist"),
-                            request.get("notes"),
-                        )
-                    except (OSError, RuntimeError, sqlite3.Error, TypeError, ValueError) as error:
-                        print(
-                            f"Fossa could not release the previous version after "
-                            f"PowerSave failed: {error}",
-                            file=sys.stderr,
-                        )
-                STATE["increment_request"] = ""
-            elif request.get("source_filepath") == STATE["filepath"]:
+                    _warn_increment(
+                        f"PowerSave checkout move failed after Blender changed files. "
+                        f"Check the checkout for {Path(source).name} in Fossa."
+                    )
+            elif (
+                request.get("load_generation") == STATE["load_generation"]
+                and request.get("source_filepath") == STATE["filepath"]
+                and STATE["filepath"] == _current_filepath()
+                and STATE["checkout"] == "increment_pending"
+            ):
                 STATE["checkout"] = "checked_out"
-                STATE["increment_request"] = ""
                 STATE["sync_error"] = (
                     "Fossa could not reserve the next increment: "
                     f"{response.get('error', 'unknown error')}"
                 )
+            elif request.get("source_filepath"):
+                _warn_increment(
+                    "Increment reservation failed after Blender changed files. "
+                    f"Check the checkout for {Path(request['source_filepath']).name} "
+                    "in Fossa."
+                )
+            if request_id == STATE["increment_request"]:
+                STATE["increment_request"] = ""
         elif action == "checkin":
             filepath = request.get("filepath")
             if STATE["checkin_requests"].get(filepath) == request_id:
@@ -591,12 +642,17 @@ def _handle_response(request_id, request, response):
         print(f"Fossa {action} failed: {response.get('error', 'unknown error')}")
     elif action == "checkout":
         filepath = request.get("filepath")
+        is_current = (
+            filepath == STATE["filepath"]
+            and filepath == _current_filepath()
+            and request.get("load_generation") == STATE["load_generation"]
+        )
         if result.get("managed") is False:
-            if filepath == STATE["filepath"]:
-                STATE["checkout"] = "not_connected"
+            if is_current:
+                STATE["checkout"] = "unmanaged"
                 STATE["checkout_started_at"] = 0.0
                 STATE["sync_error"] = ""
-        elif filepath != STATE["filepath"] or filepath != _current_filepath():
+        elif not is_current and filepath != _current_filepath():
             file_metadata = result.get("file_metadata", {})
             file_metadata = file_metadata if isinstance(file_metadata, dict) else {}
             try:
@@ -619,14 +675,17 @@ def _handle_response(request_id, request, response):
                     STATE["sync_error"],
                     file=sys.stderr,
                 )
-        else:
+        elif is_current:
             STATE["checkout_started_at"] = 0.0
             metadata = result.get("file_metadata", {})
-            _load_metadata(metadata if isinstance(metadata, dict) else {})
+            metadata_dirty = STATE["metadata_dirty"]
+            if not metadata_dirty:
+                _load_metadata(metadata if isinstance(metadata, dict) else {})
             STATE["checkout"] = "checked_out"
             STATE["sync_error"] = ""
             if (
-                isinstance(metadata, dict)
+                metadata_dirty
+                or isinstance(metadata, dict)
                 and not metadata.get("checklist")
                 and STATE["checklist"]
             ):
@@ -649,53 +708,76 @@ def _handle_response(request_id, request, response):
         STATE["sync_error"] = ""
     elif action == "increment" and request_id == STATE["increment_request"]:
         target = request.get("target_filepath")
+        source = request.get("source_filepath")
+        same_load = request.get("load_generation") == STATE["load_generation"]
         if request.get("already_saved"):
             STATE["increment_request"] = ""
-            if target == _current_filepath():
+            if same_load and target == _current_filepath():
                 STATE["filepath"] = target
                 STATE["checkout"] = "checked_out"
                 STATE["sync_error"] = ""
                 STATE["power_save_increment_failed_target"] = ""
             elif target:
-                try:
-                    _queue_checkin(
-                        target,
-                        request.get("checklist"),
-                        request.get("notes"),
-                    )
-                except (OSError, RuntimeError, sqlite3.Error, TypeError, ValueError) as error:
-                    print(
-                        f"Fossa could not release the PowerSave increment after "
-                        f"Blender switched files: {error}",
-                        file=sys.stderr,
-                    )
-        elif target:
-            STATE["increment_save_pending"] = target
-            STATE["filepath"] = target
-            STATE["checkout"] = "checked_out"
-            try:
-                save_result = bpy.ops.wm.save_as_mainfile(filepath=target)
-            except RuntimeError as error:
-                STATE["checkout"] = "increment_save_failed"
-                STATE["sync_error"] = (
-                    "Increment is reserved in Fossa but Blender could not save it: "
-                    f"{error}"
+                _warn_increment(
+                    f"PowerSave finished after Blender changed files. "
+                    f"Check the checkout for {Path(target).name} in Fossa."
                 )
-                print(f"Fossa increment save failed: {error}", file=sys.stderr)
+        elif target:
+            if (
+                not same_load
+                or not source
+                or source != _current_filepath()
+                or source != STATE["filepath"]
+                or STATE["checkout"] != "increment_pending"
+            ):
+                STATE["increment_request"] = ""
+                _warn_increment(
+                    f"Increment was not saved because Blender changed files. "
+                    f"Check the checkout for {Path(target).name} in Fossa."
+                )
+            elif Path(target).exists() or Path(target).is_symlink():
+                STATE["filepath"] = target
+                STATE["checkout"] = "increment_save_failed"
+                STATE["power_save_increment_failed_target"] = source
+                STATE["increment_request"] = ""
+                STATE["sync_error"] = (
+                    f"Increment was not saved because {Path(target).name} already "
+                    "exists. Check in to release the reservation."
+                )
+                print(STATE["sync_error"], file=sys.stderr)
             else:
-                if "FINISHED" in save_result:
-                    if STATE["checkout"] != "increment_save_failed":
-                        STATE["checkout"] = "checked_out"
-                        STATE["sync_error"] = ""
-                else:
+                STATE["increment_save_pending"] = target
+                STATE["filepath"] = target
+                STATE["checkout"] = "checked_out"
+                try:
+                    save_result = _save_new_file(target)
+                except (OSError, RuntimeError) as error:
                     STATE["checkout"] = "increment_save_failed"
                     STATE["sync_error"] = (
-                        "Increment is reserved in Fossa but Blender did not save it. "
-                        "Check in to release the reservation."
+                        "Increment is reserved in Fossa but Blender could not save it: "
+                        f"{error}. Check the target before retrying."
                     )
-            finally:
-                STATE["increment_save_pending"] = ""
-                STATE["increment_request"] = ""
+                    print(f"Fossa increment save failed: {error}", file=sys.stderr)
+                else:
+                    if "FINISHED" in save_result and _current_filepath() == target:
+                        if STATE["checkout"] != "increment_save_failed":
+                            STATE["checkout"] = "checked_out"
+                            STATE["sync_error"] = ""
+                    else:
+                        STATE["checkout"] = "increment_save_failed"
+                        STATE["sync_error"] = (
+                            "Increment is reserved in Fossa but Blender did not "
+                            "confirm it as the open file. Check the target and "
+                            "check in to release the reservation."
+                        )
+                finally:
+                    STATE["increment_save_pending"] = ""
+                    STATE["increment_request"] = ""
+                    if (
+                        STATE["checkout"] == "increment_save_failed"
+                        and _current_filepath() == source
+                    ):
+                        STATE["power_save_increment_failed_target"] = source
     try:
         STATE["bridge"].acknowledge(request_id)
     except (OSError, RuntimeError) as error:
@@ -736,26 +818,38 @@ def _poll_bridge():
         else:
             STATE["filepath"] = filepath
             STATE["checkout"] = "checkout_pending"
-            STATE["checkout_started_at"] = time.monotonic()
-            try:
-                _enqueue(
-                    "checkout",
-                    {"artist": STATE["artist"], "filepath": filepath},
-                )
-            except (OSError, ValueError, RuntimeError) as error:
-                STATE["checkout"] = "not_connected"
-                STATE["checkout_started_at"] = 0.0
-                STATE["sync_error"] = (
-                    f"Fossa could not determine whether {Path(filepath).name} "
-                    "is in All Files; the file remains open. "
-                    f"{error}"
-                )
+            STATE["checkout_started_at"] = 0.0
 
     for request_id, request in list(STATE["pending"].items()):
         record = bridge.get(request_id)
         if record is None or record["response"] is None:
             continue
         _handle_response(request_id, request, record["response"])
+    if (
+        filepath
+        and filepath == STATE["filepath"]
+        and filepath == _current_filepath()
+        and STATE["checkout"] == "checkout_pending"
+        and not any(
+            request.get("action") in {"checkout", "checkin", "increment"}
+            for request in STATE["pending"].values()
+        )
+    ):
+        try:
+            _enqueue(
+                "checkout",
+                {"artist": STATE["artist"], "filepath": filepath},
+            )
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            STATE["checkout"] = "not_connected"
+            STATE["checkout_started_at"] = 0.0
+            STATE["sync_error"] = (
+                f"Fossa could not determine whether {Path(filepath).name} "
+                "is in All Files; the file remains open. "
+                f"{error}"
+            )
+        else:
+            STATE["checkout_started_at"] = time.monotonic()
     if (
         STATE["checkout"] == "checkout_pending"
         and STATE["filepath"] == _current_filepath()
@@ -771,7 +865,7 @@ def _poll_bridge():
             "All Files; the file remains open while checkout is unverified."
         )
         print(STATE["sync_error"], file=sys.stderr)
-    return 2.0
+    return BRIDGE_PENDING_POLL_INTERVAL_SECONDS if STATE["pending"] else 2.0
 
 
 def report_open_failure(filepath, message):
@@ -850,6 +944,9 @@ class FOSSA_OT_increment(bpy.types.Operator):
             self.report({"ERROR"}, "The current file is not checked out in Fossa")
             return {"CANCELLED"}
         source = STATE["filepath"]
+        if not source or source != _current_filepath():
+            self.report({"ERROR"}, "The open file does not match the Fossa checkout")
+            return {"CANCELLED"}
         target = next_increment_path(source)
         if not target:
             self.report({"ERROR"}, "Could not determine the next increment filename")
@@ -857,7 +954,8 @@ class FOSSA_OT_increment(bpy.types.Operator):
         requested_target = getattr(self, "target_filepath", "") or ""
         if requested_target:
             try:
-                target_path = Path(requested_target).expanduser().resolve()
+                target_path = Path(requested_target).expanduser()
+                target_path = target_path.parent.resolve() / target_path.name
                 source_path = Path(source).expanduser().resolve()
             except (OSError, RuntimeError):
                 self.report({"ERROR"}, "Could not resolve the PowerSave target path")
@@ -885,6 +983,7 @@ class FOSSA_OT_increment(bpy.types.Operator):
                     "target_filepath": target,
                     "checklist": _current_checklist(),
                     "notes": STATE["notes"],
+                    "already_saved": False,
                 },
             )
         except (OSError, ValueError, RuntimeError) as error:
@@ -912,6 +1011,8 @@ class FossaScenePanel(bpy.types.Panel):
             layout.label(text="Checked out to you; check-in is automatic.")
         if STATE["sync_error"]:
             layout.label(text=STATE["sync_error"], icon="ERROR")
+        if STATE["increment_warning"]:
+            layout.label(text=STATE["increment_warning"], icon="ERROR")
         if STATE["checkout"] in {"checkout_pending", "increment_pending", "checkin_pending"}:
             layout.label(text="Waiting for Fossa to synchronize metadata...")
         elif STATE["checkout"] == "failed":
@@ -932,6 +1033,7 @@ class FossaScenePanel(bpy.types.Panel):
 
 @persistent
 def _load_pre(_unused):
+    STATE["load_generation"] += 1
     STATE["load_snapshot"] = {
         "filepath": STATE["filepath"],
         "checkout": STATE["checkout"],
@@ -942,6 +1044,8 @@ def _load_pre(_unused):
 
 @persistent
 def _load_post(_unused):
+    bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY] = _powersave_checkout_state
+    bpy.app.driver_namespace[POWERSAVE_SAVE_NEW_KEY] = _powersave_unmanaged
     filepath = _current_filepath()
     snapshot = STATE["load_snapshot"]
     STATE["load_snapshot"] = None
@@ -973,6 +1077,7 @@ def _load_post(_unused):
     STATE["checkout"] = "not_connected"
     STATE["checkout_started_at"] = 0.0
     _load_metadata({})
+    STATE["metadata_dirty"] = False
     if filepath:
         STATE["power_save_increment_failed_target"] = ""
         _poll_bridge()
@@ -1009,6 +1114,7 @@ def _queue_power_save_increment(target_filepath):
                 "target_filepath": target,
                 "checklist": checklist,
                 "notes": notes,
+                "already_saved": True,
             },
         )
     except (OSError, RuntimeError, sqlite3.Error, TypeError, ValueError) as error:
@@ -1021,10 +1127,6 @@ def _queue_power_save_increment(target_filepath):
         print(STATE["sync_error"], file=sys.stderr)
         return True
 
-    request = STATE["pending"][request_id]
-    request["already_saved"] = True
-    request["checklist"] = checklist
-    request["notes"] = notes
     STATE["increment_request"] = request_id
     STATE["checkout"] = "increment_pending"
     STATE["sync_error"] = ""
@@ -1075,7 +1177,8 @@ def _save_post(_unused):
 
 @persistent
 def _save_pre(_unused):
-    _store_local_metadata()
+    if not STATE["ssot_copy_in_progress"]:
+        _store_local_metadata()
 
 
 @persistent
@@ -1158,9 +1261,6 @@ REQUIRED_CUSTOM_HANDLERS = (
 
 
 def register():
-    bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY] = (
-        _powersave_checkout_state
-    )
     STATE["shutting_down"] = False
     missing_handlers = [
         handler_name
@@ -1172,6 +1272,8 @@ def register():
             "Fossa startup scripts require the custom Blender handlers: "
             + ", ".join(missing_handlers)
         )
+    bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY] = _powersave_checkout_state
+    bpy.app.driver_namespace[POWERSAVE_SAVE_NEW_KEY] = _powersave_unmanaged
     if STATE["bridge"] is None:
         STATE["bridge"] = LocalMetadataBridge()
     STATE["artist"] = _read_artist()
@@ -1188,6 +1290,16 @@ def register():
         for request in STATE["bridge"].requests_for_artist(STATE["artist"]):
             request_id = request["request_id"]
             payload = request["payload"]
+            if request["action"] in {"checkout", "checkin", "increment"}:
+                # Another Blender session may still own this request. Never replay it.
+                target = payload.get("target_filepath") or payload.get("filepath")
+                label = Path(target).name if isinstance(target, str) else "the file"
+                _warn_increment(
+                    f"A pending {request['action']} for {label} belongs to another "
+                    "or previous Blender session. If it has closed, check its "
+                    "checkout in Fossa."
+                )
+                continue
             pending = {"action": request["action"]}
             if isinstance(payload.get("filepath"), str):
                 pending["filepath"] = payload["filepath"]
@@ -1200,8 +1312,6 @@ def register():
                     STATE["checkin_requests"][filepath] = request_id
             elif request["action"] == "checkout":
                 STATE["checkout_started_at"] = time.monotonic()
-            elif request["action"] == "increment":
-                STATE["increment_request"] = request_id
             response = request["response"]
             if isinstance(response, dict) and response.get("status") == "unsynced":
                 STATE["unsynced_requests"].add(request_id)
@@ -1233,6 +1343,8 @@ def unregister():
         is _powersave_checkout_state
     ):
         del bpy.app.driver_namespace[POWERSAVE_CHECKOUT_STATE_KEY]
+    if bpy.app.driver_namespace.get(POWERSAVE_SAVE_NEW_KEY) is _powersave_unmanaged:
+        del bpy.app.driver_namespace[POWERSAVE_SAVE_NEW_KEY]
     for handler_name, callback in HANDLER_BINDINGS:
         handlers = getattr(bpy.app.handlers, handler_name, None)
         if handlers is not None and callback in handlers:

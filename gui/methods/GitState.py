@@ -281,35 +281,11 @@ class GitStateMethods:
             self._stale_checkout_dialog_open = False
             popup.destroy()
 
-        def check_in():
-            try:
-                self.repository.transact_checkin(
-                    uuid4().hex,
-                    artist,
-                    filepath,
-                )
-            except (GitMetadataError, OSError, ValueError) as error:
-                shown.discard(key)
-                messagebox.showerror(
-                    "Could not check in file",
-                    str(error),
-                    parent=popup,
-                )
-                keep_open()
-                return
-            keep_open()
-            self.refresh_git_state(show_errors=False)
-
         ttk.Button(
             buttons,
-            text="Yes, still working",
+            text="OK",
             command=keep_open,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 5))
-        ttk.Button(
-            buttons,
-            text="No, check in",
-            command=check_in,
-        ).pack(side="left", expand=True, fill="x", padx=(5, 0))
+        ).pack(side="left", expand=True, fill="x")
         popup.protocol("WM_DELETE_WINDOW", keep_open)
 
     def _check_project_approvals(self):

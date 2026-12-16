@@ -515,12 +515,12 @@ class GitFileMethods:
             )
             return
         if any(
-            request.get("filepath") == filepath
+            request.get("artist") == self.selected_who
             for request in self._open_file_commands.values()
         ):
             messagebox.showinfo(
-                "Blender file is already opening",
-                "Wait for the current open request to finish.",
+                "Blender file is opening",
+                "Wait for your current open request to finish before opening another file.",
                 parent=self.main_window,
             )
             return
@@ -1228,8 +1228,8 @@ class GitFileMethods:
         ttk.Label(
             body,
             text=(
-                f"You have {Path(filepath).name} checked out. Check in the WIP "
-                "file before requesting SSOT approval."
+                f"You have {Path(filepath).name} checked out. Save and close "
+                "the file in Blender, wait for check-in, then request SSOT approval."
             ),
             wraplength=380,
             justify="left",
@@ -1238,33 +1238,10 @@ class GitFileMethods:
         buttons.pack(fill="x")
         ttk.Button(
             buttons,
-            text="Check In and Request SSOT",
-            command=lambda: self._checkin_and_request_ssot(filepath, popup),
-        ).pack(side="right")
-        ttk.Button(
-            buttons,
-            text="Cancel",
+            text="OK",
             command=popup.destroy,
-        ).pack(side="right", padx=(0, 6))
+        ).pack(side="right")
         popup.protocol("WM_DELETE_WINDOW", popup.destroy)
-
-    def _checkin_and_request_ssot(self, filepath, popup):
-        try:
-            self.repository.transact_checkin(
-                uuid4().hex,
-                self.selected_who,
-                filepath,
-            )
-        except (GitMetadataError, OSError, ValueError) as error:
-            messagebox.showerror(
-                "Could not check in WIP file",
-                str(error),
-                parent=popup,
-            )
-            return False
-        popup.destroy()
-        self._submit_ssot_promotion_request(filepath)
-        return True
 
     def _show_ssot_promotion_review(self, filepath, metadata):
         approvals = metadata.get("ssot_promotion_approval_names", [])
