@@ -11,6 +11,17 @@ from bpy.app.handlers import persistent
 CHECKOUT_RESPONSE_TIMEOUT_SECONDS = 15.0
 BRIDGE_PENDING_POLL_INTERVAL_SECONDS = 0.25
 POWERSAVE_CHECKOUT_STATE_KEY = "fossa_checkout_state"
+GRAYBOX_PHASE_ACTIONS = frozenset(
+    {
+        "Graybox",
+        "Animate characters with graybox",
+        "Test character materials on set",
+        "Composite a shot",
+    }
+)
+GRAYBOX_PHASE_FILE_CODES = frozenset(
+    {"Graybox", "AnimGraybox", "CharMaterials", "Composite"}
+)
 
 try:
     from .local_bridge import LocalMetadataBridge, fossa_app_data_path
@@ -380,6 +391,20 @@ def _process_launch_command():
         target = Path(filepath).expanduser()
         if not target.is_absolute():
             raise ValueError("Create-file target must be an absolute path")
+        file_metadata = payload.get("metadata")
+        if file_metadata is not None and not isinstance(file_metadata, dict):
+            raise ValueError("Create-file metadata must be a JSON object")
+        filename_parts = target.stem.split("_")
+        file_action = (file_metadata or {}).get("action", "")
+        filename_code = filename_parts[1] if len(filename_parts) > 1 else ""
+        if (
+            file_action in GRAYBOX_PHASE_ACTIONS
+            or filename_code in GRAYBOX_PHASE_FILE_CODES
+        ) and (file_metadata or {}).get("grayboxing_ready") is not True:
+            raise PermissionError(
+                "This level is not ready for the Grayboxing Phase; "
+                f"Blender will not create {target.name}"
+            )
         if target.exists():
             raise FileExistsError(
                 f"Blender will not overwrite an existing file: {target}"
@@ -395,9 +420,6 @@ def _process_launch_command():
             for name, checked in checklist.items()
         ):
             raise ValueError("Create-file checklist must map names to booleans")
-        file_metadata = payload.get("metadata")
-        if file_metadata is not None and not isinstance(file_metadata, dict):
-            raise ValueError("Create-file metadata must be a JSON object")
         scene = getattr(bpy.context, "scene", None)
         if scene is not None:
             scene["_fossa_initial_checklist"] = json.dumps(

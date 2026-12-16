@@ -18,6 +18,15 @@ class BlenderFileActions(Enum):
     COMPOSITE = "Composite a shot"
 
 
+GRAYBOX_PHASE_ACTIONS = frozenset(
+    {
+        BlenderFileActions.GRAYBOX.value,
+        BlenderFileActions.ANIMATE_GRAYBOX.value,
+        BlenderFileActions.CHARACTER_MATERIALS.value,
+        BlenderFileActions.COMPOSITE.value,
+    }
+)
+
 SSOT_CHECKLISTS = {
     BlenderFileActions.CHARACTER_MODEL.value: {
         "Both object and data blocks are properly named": False,

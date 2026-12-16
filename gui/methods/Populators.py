@@ -7,7 +7,11 @@ import tkinter as tk
 from tkinter import ttk
 
 from db.project_structure import ProjectStructure
-from gui.objects.BlenderFile import BlenderFileActions, infer_file_metadata
+from gui.objects.BlenderFile import (
+    GRAYBOX_PHASE_ACTIONS,
+    BlenderFileActions,
+    infer_file_metadata,
+)
 from gui.objects.Project import Project, Status
 from methods.Filters import Filters
 
@@ -446,7 +450,8 @@ class Populators:
             listbox.delete(0, tk.END)
         for frame, title in ref.project_structure_frames.items():
             frame.configure(text=f"{title} (0)")
-        ref.command_project_var.set("Project")
+        if hasattr(ref, "command_project_var"):
+            ref.command_project_var.set("Project")
 
     @staticmethod
     def populate_project_listbox(ref, projects):
@@ -509,17 +514,7 @@ class Populators:
 
     @staticmethod
     def initialize_command_bar(ref):
-        menu = ref.command_action_optionbox["menu"]
-        menu.delete(0, tk.END)
-        menu.add_command(
-            label="Action",
-            command=tk._setit(ref.command_action_var, "Action"),
-        )
-        for action in Populators.ACTIONS:
-            menu.add_command(
-                label=action,
-                command=tk._setit(ref.command_action_var, action),
-            )
+        Populators.populate_command_action_menu(ref)
         ref.command_action_var.trace_add(
             "write",
             lambda *_: Populators.update_command_action_fields(ref),
@@ -534,6 +529,35 @@ class Populators:
         )
         Populators.populate_command_structure_optionboxes(ref)
         Populators.update_command_action_fields(ref)
+
+    @staticmethod
+    def available_command_actions(level):
+        if level is not None and level.get("grayboxing_ready", False):
+            return Populators.ACTIONS
+        return tuple(
+            action
+            for action in Populators.ACTIONS
+            if action not in GRAYBOX_PHASE_ACTIONS
+        )
+
+    @staticmethod
+    def populate_command_action_menu(ref):
+        actions = Populators.available_command_actions(
+            Populators.selected_command_level(ref)
+        )
+        menu = ref.command_action_optionbox["menu"]
+        menu.delete(0, tk.END)
+        menu.add_command(
+            label="Action",
+            command=tk._setit(ref.command_action_var, "Action"),
+        )
+        for action in actions:
+            menu.add_command(
+                label=action,
+                command=tk._setit(ref.command_action_var, action),
+            )
+        if ref.command_action_var.get() not in actions:
+            ref.command_action_var.set("Action")
 
     @staticmethod
     def _populate_optionbox(ref, optionbox, variable, placeholder, options):
@@ -656,68 +680,46 @@ class Populators:
     @staticmethod
     def update_command_action_fields(ref):
         action = ref.command_action_var.get()
-        ref.command_target_label.pack_forget()
-        ref.command_character_optionbox.pack_forget()
-        ref.command_prop_optionbox.pack_forget()
-        ref.command_scene_optionbox.pack_forget()
-        ref.command_shot_optionbox.pack_forget()
-        ref.command_setting_optionbox.pack_forget()
+        widgets_to_pack = []
+
+        for widget in (
+            ref.command_target_label,
+            ref.command_character_optionbox,
+            ref.command_prop_optionbox,
+            ref.command_scene_optionbox,
+            ref.command_shot_optionbox,
+            ref.command_setting_optionbox,
+        ):
+            widget.pack_forget()
 
         if action in Populators.CHARACTER_ACTIONS:
-            ref.command_target_label.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
-            ref.command_character_optionbox.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
+            widgets_to_pack = [
+                ref.command_target_label,
+                ref.command_character_optionbox,
+            ]
         elif action in Populators.PROP_ACTIONS:
-            ref.command_target_label.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
-            ref.command_prop_optionbox.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
-            ref.command_scene_optionbox.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
-            ref.command_setting_optionbox.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
+            widgets_to_pack = [
+                ref.command_target_label,
+                ref.command_prop_optionbox,
+                ref.command_scene_optionbox,
+                ref.command_setting_optionbox,
+            ]
         elif action in Populators.SCENE_ONLY_ACTIONS | Populators.SHOT_ACTIONS:
-            ref.command_target_label.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
-            ref.command_scene_optionbox.pack(
-                side="left",
-                padx=5,
-                before=ref.command_execute_button,
-            )
+            widgets_to_pack = [
+                ref.command_target_label,
+                ref.command_scene_optionbox,
+            ]
             if action in Populators.SCENE_ONLY_ACTIONS:
-                ref.command_setting_optionbox.pack(
-                    side="left",
-                    padx=5,
-                    before=ref.command_execute_button,
-                )
+                widgets_to_pack.append(ref.command_setting_optionbox)
             if action in Populators.SHOT_ACTIONS:
-                ref.command_shot_optionbox.pack(
-                    side="left",
-                    padx=5,
-                    before=ref.command_execute_button,
-                )
+                widgets_to_pack.append(ref.command_shot_optionbox)
+
+        for widget in widgets_to_pack:
+            widget.pack(side="left", padx=5)
+
+        if ref.font_size < 2:
+            ref.command_execute_button.pack_forget()
+            ref.command_execute_button.pack(side="left", padx=5)
 
     @staticmethod
     def populate_current_files_table(ref, rows=None):
@@ -758,6 +760,7 @@ class Populators:
             for r in rows:
                 t = r.get("values", [])
                 u = list(t)
+                u = u[:-1] # remove status column
                 u[2] = (
                     datetime.strptime(u[2], "%Y-%m-%d %H:%M").strftime(
                         "%b. %d %I:%M %p"

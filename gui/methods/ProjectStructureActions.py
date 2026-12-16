@@ -37,6 +37,7 @@ class ProjectStructureActions:
                 "subtitle": subtitle.strip(),
                 "shots": [],
                 "settings": [],
+                "grayboxing_ready": False,
             }
         )
         e.persist_draft(updated, name)
@@ -430,6 +431,7 @@ class ProjectStructureActions:
                         "subtitle": subtitle.strip() if separator else "",
                         "shots": [],
                         "settings": [],
+                        "grayboxing_ready": False,
                     }
                 )
         if errors:
