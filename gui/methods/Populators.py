@@ -531,32 +531,19 @@ class Populators:
         Populators.update_command_action_fields(ref)
 
     @staticmethod
-    def available_command_actions(level):
-        if level is not None and level.get("grayboxing_ready", False):
-            return Populators.ACTIONS
-        return tuple(
-            action
-            for action in Populators.ACTIONS
-            if action not in GRAYBOX_PHASE_ACTIONS
-        )
-
-    @staticmethod
     def populate_command_action_menu(ref):
-        actions = Populators.available_command_actions(
-            Populators.selected_command_level(ref)
-        )
         menu = ref.command_action_optionbox["menu"]
         menu.delete(0, tk.END)
         menu.add_command(
             label="Action",
             command=tk._setit(ref.command_action_var, "Action"),
         )
-        for action in actions:
+        for action in Populators.ACTIONS:
             menu.add_command(
                 label=action,
                 command=tk._setit(ref.command_action_var, action),
             )
-        if ref.command_action_var.get() not in actions:
+        if ref.command_action_var.get() not in Populators.ACTIONS:
             ref.command_action_var.set("Action")
 
     @staticmethod
@@ -654,6 +641,22 @@ class Populators:
     def populate_command_level_fields(ref):
         Populators.populate_command_shots(ref)
         Populators.populate_command_settings(ref)
+        Populators.update_command_execute_state(ref)
+
+    @staticmethod
+    def update_command_execute_state(ref):
+        action = ref.command_action_var.get()
+        level = Populators.selected_command_level(ref)
+        phase_locked = (
+            action in GRAYBOX_PHASE_ACTIONS
+            and (level is None or level.get("grayboxing_ready", False) is not True)
+        )
+        busy = bool(getattr(ref, "_create_file_commands", None)) or bool(
+            getattr(ref, "_pending_blender_creation", None)
+        )
+        ref.command_execute_button.configure(
+            state="disabled" if phase_locked or busy else "normal"
+        )
 
     @staticmethod
     def populate_command_shots(ref):
@@ -720,6 +723,7 @@ class Populators:
         if ref.font_size < 2:
             ref.command_execute_button.pack_forget()
             ref.command_execute_button.pack(side="left", padx=5)
+        Populators.update_command_execute_state(ref)
 
     @staticmethod
     def populate_current_files_table(ref, rows=None):

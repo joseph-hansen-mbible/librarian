@@ -201,8 +201,7 @@ class GitCommandMethods:
 
     def _finish_create_file_command(self, command_id):
         self._create_file_commands.pop(command_id, None)
-        if not self._create_file_commands:
-            self.command_execute_button.configure(state="normal")
+        Populators.update_command_execute_state(self)
 
     def _wait_for_created_file_checkout(
         self,

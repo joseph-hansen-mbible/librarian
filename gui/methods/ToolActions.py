@@ -581,7 +581,7 @@ def _FixStrandedCheckouts(ref):
                 return
 
             ref._pending_blender_creation = None
-            ref.command_execute_button.configure(state="normal")
+            Populators.update_command_execute_state(ref)
             _refresh_file_lists(ref)
             messagebox.showinfo(
                 "Fix Stranded Checkouts",

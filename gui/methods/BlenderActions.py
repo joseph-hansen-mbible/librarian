@@ -7,6 +7,8 @@ import sys
 from tkinter import messagebox
 from uuid import uuid4
 
+from methods.Populators import Populators
+
 
 def _StopAllBlenderSessionMonitors():
     try:
@@ -223,7 +225,7 @@ def _FinishPendingBlenderFileCheckout(ref, pending, checked_out, error):
     ref._pending_blender_creation = None
     button = getattr(ref, "command_execute_button", None)
     if button is not None:
-        button.configure(state="normal")
+        Populators.update_command_execute_state(ref)
     refresh = getattr(ref, "refresh_git_state", None)
     if callable(refresh):
         refresh(show_errors=False)
