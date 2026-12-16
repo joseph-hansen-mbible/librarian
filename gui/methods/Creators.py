@@ -106,6 +106,7 @@ class CreatorsMaintab:
         help_menu.add_command(label="Report a Bug", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/issues/new/choose"))
         help_menu.add_command(label="Request a Feature", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/issues/new/choose"))
         help_menu.add_command(label="Release Notes", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/blob/main/CHANGELOG.md"))
+        help_menu.add_command(label="Documentation", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/wiki/Learn-Fossa"))
         menu_bar.add_cascade(label="Help", menu=help_menu)
 
         ref.configure(menu=menu_bar)
