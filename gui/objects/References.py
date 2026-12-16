@@ -272,7 +272,7 @@ class References:
         ) * 10
 
         ref.recent_files_treeview.column(
-            "Status", width=80 + treeview_heading_adjustment
+            "File", width=80 + treeview_heading_adjustment
         )
         ref.recent_files_treeview.column(
             "Date", width=100 + treeview_heading_adjustment
@@ -334,7 +334,7 @@ class References:
         ) * 10
 
         ref.recent_files_treeview.column(
-            "Status", width=80 + treeview_heading_adjustment
+            "File", width=80 + treeview_heading_adjustment
         )
         ref.recent_files_treeview.column(
             "Date", width=100 + treeview_heading_adjustment
