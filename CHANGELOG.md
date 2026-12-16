@@ -2,7 +2,7 @@
 
 ## Fossa 2.5 (in dev)
 ### Features
--[x] Help menu
+- [x] Help menu
 ### UI Improvements
 #### General
 - [x] Files with notes have icon (choosable)
