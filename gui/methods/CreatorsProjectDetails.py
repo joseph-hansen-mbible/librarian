@@ -64,6 +64,7 @@ class CreatorsProjectDetails:
                 if level.get("subtitle")
                 else level["name"]
             )
+            display_name = display_name + " ✔︎" if level.get("grayboxing_ready") == True else display_name
             ref.project_scene_listbox.insert(tk.END, display_name)
             for shot in ProjectStructure.SortShots(level["shots"]):
                 ref.project_shot_listbox.insert(
