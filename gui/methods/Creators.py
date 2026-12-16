@@ -2,6 +2,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from pathlib import Path
+import webbrowser
 
 from methods.Filters import Filters
 from methods.Populators import Populators
@@ -100,6 +101,13 @@ class CreatorsMaintab:
             command=ref._show_pending_approvals,
         )
         menu_bar.add_cascade(label="Tools", menu=tools_menu)
+        
+        help_menu = tk.Menu(menu_bar, tearoff=False)
+        help_menu.add_command(label="Report a Bug", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/issues/new/choose"))
+        help_menu.add_command(label="Request a Feature", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/issues/new/choose"))
+        help_menu.add_command(label="Release Notes", command=lambda: webbrowser.open("https://github.com/joseph-hansen-mbible/librarian/blob/main/CHANGELOG.md"))
+        menu_bar.add_cascade(label="Help", menu=help_menu)
+
         ref.configure(menu=menu_bar)
         return menu_bar
 
