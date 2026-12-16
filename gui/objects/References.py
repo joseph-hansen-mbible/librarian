@@ -302,11 +302,12 @@ class References:
 
         ref.save_font_size(1)
         
-        messagebox.showinfo(
-            "Restart Fossa recommended",
-            "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
-            parent=self.main_window,
-        )
+        if not self._loading_persistence:
+            messagebox.showinfo(
+                "Restart Fossa recommended",
+                "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
+                parent=self.main_window,
+            )
 
     def decrease_font_size(self):
         ref = self
@@ -364,11 +365,12 @@ class References:
 
         ref.save_font_size(-1)
         
-        messagebox.showinfo(
-            "Restart Fossa recommended",
-            "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
-            parent=self.main_window,
-        )
+        if not self._loading_persistence:
+            messagebox.showinfo(
+                "Restart Fossa recommended",
+                "Restart Fossa to rebuild the layouts adjusted to your font size changes. Some layouts may not display correctly until you restart.",
+                parent=self.main_window,
+            )
 
 
     def change_font(self, font_name):
