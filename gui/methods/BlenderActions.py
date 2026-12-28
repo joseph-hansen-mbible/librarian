@@ -250,6 +250,7 @@ def _FinishPendingBlenderFileCheckout(ref, pending, checked_out, error):
 
 def _BlenderFileMetadata(blender_file, project):
     return {
+        "project_id": project.id,
         "project_name": project.name,
         "project_directory": str(Path(project.directory_path).expanduser().resolve()),
         "scene": blender_file.scene or "",

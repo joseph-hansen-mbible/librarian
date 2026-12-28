@@ -60,6 +60,9 @@ class ProjectReports:
 
     @staticmethod
     def _file_belongs_to_project(filepath, metadata, project):
+        project_id = metadata.get("project_id")
+        if isinstance(project_id, str) and project_id:
+            return project_id == project.id
         project_code = str(project.project_code or "").casefold()
         file_project_code = str(metadata.get("project_code", "")).casefold()
         if project_code and file_project_code == project_code:
@@ -86,7 +89,12 @@ class ProjectReports:
         for filepath, stored_metadata in files.items():
             if not isinstance(filepath, str) or not filepath:
                 continue
-            metadata = infer_file_metadata(filepath)
+            metadata = infer_file_metadata(
+                filepath,
+                state.get("checklists"),
+                projects=state.get("projects"),
+                file_metadata=stored_metadata if isinstance(stored_metadata, dict) else None,
+            )
             if isinstance(stored_metadata, dict):
                 metadata.update(stored_metadata)
             if not cls._file_belongs_to_project(filepath, metadata, project):

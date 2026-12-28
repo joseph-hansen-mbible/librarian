@@ -9,7 +9,7 @@ import time
 from uuid import uuid4
 
 from db.git_metadata_prototype import GitMetadataError, GitMetadataRepository
-from gui.objects.BlenderFile import infer_file_metadata
+from gui.objects.BlenderFile import infer_file_metadata, reconcile_file_checklist
 
 
 class GitFileMethods:
@@ -178,6 +178,7 @@ class GitFileMethods:
         self._start_ssot_copy(promotion)
         return True
     INCREMENTAL_METADATA_FIELDS = (
+        "project_id",
         "project_name",
         "project_code",
         "action",
@@ -329,10 +330,20 @@ class GitFileMethods:
             for version, path in actual_versions:
                 path_string = str(path)
                 if str(path.resolve()) not in normalized_known_paths:
-                    metadata = infer_file_metadata(path_string)
+                    metadata = infer_file_metadata(
+                        path_string,
+                        state.get("checklists"),
+                        projects=state.get("projects"),
+                        file_metadata=seed_metadata,
+                    )
                     for field in GitFileMethods.INCREMENTAL_METADATA_FIELDS:
                         if field in seed_metadata:
                             metadata[field] = seed_metadata[field]
+                    checklist = reconcile_file_checklist(
+                        path_string, metadata, state.get("checklists"), state.get("projects")
+                    )
+                    if checklist is not None:
+                        metadata["checklist"] = checklist
                     if previous_path is not None and previous_version < version:
                         metadata["increment"] = {
                             "from": previous_path,
@@ -474,6 +485,7 @@ class GitFileMethods:
                 filepath
                 and self.repository
                 and self.selected_who
+                and not metadata.get("project_resolution_error")
                 and metadata.get("checked_out_by") in (None, "", self.selected_who)
                 and checklist_complete
                 and str(metadata.get("status", "wip")).casefold() != "ssot"
@@ -506,7 +518,7 @@ class GitFileMethods:
             and str(metadata_entry.get("status", "")).casefold() == "ssot"
         ) or Path(target_filepath).is_file()
 
-    def _checkout_and_launch(self, filepath, metadata=None):
+    def _checkout_and_launch(self, filepath, metadata=None, *, project_id=None):
         if self.repository is None or not self.selected_who:
             messagebox.showerror(
                 "Git is not connected",
@@ -544,8 +556,10 @@ class GitFileMethods:
         command_id = None
         try:
             initial_metadata = infer_file_metadata(filepath)
-            if isinstance(metadata, dict):
+            if project_id is not None and isinstance(metadata, dict):
                 initial_metadata.update(metadata)
+            if project_id is not None:
+                initial_metadata["project_id"] = project_id
             self.repository.transact_checkout(
                 request_id,
                 self.selected_who,
@@ -803,6 +817,12 @@ class GitFileMethods:
                 text=f"SSOT approvals: {len(approvals)}/2",
             ).pack(anchor="w")
         checklist = metadata.get("checklist", {})
+        if metadata.get("project_resolution_error"):
+            ttk.Label(
+                body,
+                text=metadata["project_resolution_error"],
+                wraplength=480,
+            ).pack(anchor="w")
         if isinstance(checklist, dict):
             for label, checked in checklist.items():
                 ttk.Label(

@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 from uuid import uuid4
 
 from db.git_metadata_prototype import GitMetadataError
+from gui.methods.CreatorsChecklists import CreatorsChecklists
 from gui.methods.CreatorsProjects import CreatorsProjects
 from gui.methods.Populators import Populators
 
@@ -169,11 +170,13 @@ class GitStateMethods:
             return
         self._clear_resolved_project_drafts(projects)
         self._state = state
+        CreatorsChecklists.refresh_editor(self)
         Populators.populate_project_listbox(self, project_models)
         current, all_files, recent = Populators.git_file_rows(
             self.selected_notes_emoji,
             state,
             self.show_checklist_percentages_var.get(),
+            state.get("checklists"),
         )
 
         recent = self.sort_and_filter_recent_files(recent)
@@ -183,13 +186,22 @@ class GitStateMethods:
         Populators.populate_recent_files_treeview(self, recent)
         self._all_file_selected()
         self.git_status_var.set("Git metadata connected")
-        self.git_status_message_var.set(
-            f"Connected to {self.git_url_var.get().strip()}."
+        unresolved = sum(
+            bool(row.get("metadata", {}).get("project_resolution_error"))
+            for row in all_files
         )
+        message = f"Connected to {self.git_url_var.get().strip()}."
+        if unresolved:
+            message += (
+                f" {unresolved} file(s) have an unidentified or ambiguous project; "
+                "select a file to see details."
+            )
+        self.git_status_message_var.set(message)
         self._update_status_bar()
         self._check_stale_checkout()
         if check_approvals:
             self._check_project_approvals()
+            self._check_checklist_approvals()
         self._update_file_buttons()
         self._check_scheduled_pending_approvals()
 
@@ -360,3 +372,64 @@ class GitStateMethods:
                 on_close=dismiss,
             )
             return
+
+    def _check_checklist_approvals(self):
+        if (
+            self.repository is None
+            or self.selected_who is None
+            or getattr(self, "_approval_dialog_open", False)
+        ):
+            return
+        pending = self._state.get("pending_checklist_change")
+        if not isinstance(pending, dict) or pending.get("status") != "pending":
+            return
+        request_id = str(pending.get("request_id", ""))
+        if (
+            not request_id
+            or request_id in self._shown_approval_requests
+            or pending.get("requester") == self.selected_who
+            or self.selected_who in pending.get("approvals", [])
+            or self.selected_who in pending.get("rejections", [])
+        ):
+            return
+        self._shown_approval_requests.add(request_id)
+        self._approval_dialog_open = True
+
+        def decide(approved):
+            try:
+                operation_id = uuid4().hex
+                if approved:
+                    self.repository.transact_approve_checklist_change(
+                        operation_id,
+                        request_id,
+                        self.selected_who,
+                    )
+                else:
+                    self.repository.transact_reject_checklist_change(
+                        operation_id,
+                        request_id,
+                        self.selected_who,
+                    )
+            except (GitMetadataError, OSError, ValueError) as error:
+                messagebox.showerror(
+                    "Could not record checklist decision",
+                    str(error),
+                    parent=self.main_window,
+                )
+                self._shown_approval_requests.discard(request_id)
+                return False
+            self._approval_dialog_open = False
+            self._shown_approval_requests.discard(request_id)
+            self.refresh_git_state(show_errors=False)
+            return True
+
+        def dismiss():
+            self._approval_dialog_open = False
+            self._shown_approval_requests.discard(request_id)
+
+        CreatorsChecklists.show_approval_dialog(
+            self,
+            pending,
+            decide,
+            on_close=dismiss,
+        )

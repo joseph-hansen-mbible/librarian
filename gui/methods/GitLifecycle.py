@@ -1,6 +1,7 @@
 from tkinter import ttk
 
 from gui.methods.Creators import CreatorsMaintab as Creators
+from gui.methods.CreatorsChecklists import CreatorsChecklists
 from gui.methods.CreatorsProjects import CreatorsProjects
 from gui.methods.CreatorsSettings import CreatorsSettings
 from gui.methods.Populators import Populators
@@ -43,6 +44,11 @@ def build_git_interface(ref):
         ref.tabs_container,
     )
     ref.projects_tab.ref = ref
+    ref.checklists_tab = CreatorsChecklists.create_checklists_tab(
+        ref,
+        ref.tabs_container,
+    )
+    ref.checklists_tab.ref = ref
     ref.all_files_tab = Creators.create_tab_all_files(ref.tabs_container)
     ref.all_files_tab.ref = ref
 

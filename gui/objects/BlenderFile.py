@@ -1,3 +1,4 @@
+from copy import deepcopy
 from enum import Enum
 from pathlib import Path
 
@@ -115,6 +116,214 @@ SSOT_CHECKLISTS = {
 }
 
 
+class ProjectResolutionError(ValueError):
+    pass
+
+
+def character_checklist_key(character):
+    if not isinstance(character, str):
+        return ""
+    ignored = "!@#$':;^%*()-–=+`~’"
+    sanitized = character.replace(" ", "")
+    return "".join(
+        character.casefold() for character in sanitized if character not in ignored
+    )
+
+
+def normalize_checklist_definitions(definitions=None):
+    if definitions is None:
+        definitions = {}
+    if not isinstance(definitions, dict):
+        raise ValueError("Checklist definitions must be a JSON object")
+
+    raw_ssot = definitions.get("ssot")
+    if raw_ssot is None:
+        ssot = deepcopy(SSOT_CHECKLISTS)
+    elif not isinstance(raw_ssot, dict):
+        raise ValueError("SSOT checklists must be a JSON object")
+    else:
+        unknown_actions = [
+            action for action in raw_ssot if action not in SSOT_CHECKLISTS
+        ]
+        if unknown_actions:
+            raise ValueError(
+                f"Unknown SSOT checklist action: {unknown_actions[0]!r}"
+            )
+        ssot = {}
+        for action, defaults in SSOT_CHECKLISTS.items():
+            checklist = raw_ssot.get(action, defaults)
+            if not isinstance(checklist, dict) or any(
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(checked, bool)
+                for name, checked in checklist.items()
+            ) or len({name.casefold() for name in checklist}) != len(checklist):
+                raise ValueError(f"Checklist for {action!r} is invalid")
+            ssot[action] = dict(checklist)
+
+    raw_specific = definitions.get("specific_character", {})
+    if not isinstance(raw_specific, dict):
+        raise ValueError("Specific character checklists must be a JSON object")
+    specific = {}
+    for project_id, profiles in raw_specific.items():
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ValueError("Specific character checklist project ID is invalid")
+        if not isinstance(profiles, dict):
+            raise ValueError(
+                f"Specific character checklists for {project_id!r} are invalid"
+            )
+        project_profiles = {}
+        for key, profile in profiles.items():
+            normalized_key = character_checklist_key(key)
+            if not normalized_key or normalized_key in project_profiles:
+                raise ValueError(
+                    f"Specific character checklist name {key!r} is invalid"
+                )
+            if not isinstance(profile, dict):
+                raise ValueError(
+                    f"Specific character checklist {key!r} is invalid"
+                )
+            name = profile.get("name", key)
+            checklist = profile.get("checklist", {})
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(checklist, dict)
+                or any(
+                    not isinstance(item, str)
+                    or not item.strip()
+                    or not isinstance(checked, bool)
+                    for item, checked in checklist.items()
+                )
+            ):
+                raise ValueError(
+                    f"Specific character checklist {key!r} is invalid"
+                )
+            if len({item.casefold() for item in checklist}) != len(checklist):
+                raise ValueError(
+                    f"Specific character checklist {key!r} has duplicate items"
+                )
+            project_profiles[normalized_key] = {
+                "name": name.strip(),
+                "checklist": dict(checklist),
+            }
+        specific[project_id] = project_profiles
+
+    generic_rig_items = {
+        item.casefold()
+        for item in ssot.get(BlenderFileActions.CHARACTER_RIG.value, {})
+    }
+    for project_profiles in specific.values():
+        for key, profile in project_profiles.items():
+            duplicates = [
+                item
+                for item in profile["checklist"]
+                if item.casefold() in generic_rig_items
+            ]
+            if duplicates:
+                raise ValueError(
+                    f"Specific character checklist {key!r} duplicates generic rig items"
+                )
+
+    return {"ssot": ssot, "specific_character": specific}
+
+
+def checklist_for_action(
+    action,
+    character=None,
+    definitions=None,
+    project_id=None,
+):
+    definitions = normalize_checklist_definitions(definitions)
+    checklist = dict(definitions["ssot"][action])
+    if action == BlenderFileActions.CHARACTER_RIG.value and character:
+        key = character_checklist_key(character)
+        project_profiles = definitions["specific_character"].get(project_id, {})
+        profile = project_profiles.get(key, {})
+        specific = profile.get("checklist", {})
+        checklist.update(specific)
+    return checklist
+
+
+def project_codes(project):
+    if not isinstance(project, dict):
+        return set()
+    structures = [project.get("structure")]
+    history = project.get("change_history", [])
+    if isinstance(history, list):
+        for change in history:
+            if isinstance(change, dict) and change.get("status") == "approved":
+                structures.extend(
+                    (change.get("base_structure"), change.get("proposed_structure"))
+                )
+    return {
+        code.strip().casefold()
+        for structure in structures
+        if isinstance(structure, dict)
+        for code in (structure.get("project_code"),)
+        if isinstance(code, str) and code.strip()
+    }
+
+
+def project_id_for_filepath(filepath, projects, metadata=None):
+    if isinstance(metadata, dict):
+        project_id = metadata.get("project_id")
+        if isinstance(project_id, str) and project_id.strip():
+            return project_id
+    if not isinstance(projects, dict):
+        return None
+    filepath = Path(filepath).expanduser().resolve()
+    directory_matches = []
+    for project_id, project in projects.items():
+        if not isinstance(project_id, str) or not isinstance(project, dict):
+            continue
+        directory = project.get("directory_path")
+        if not isinstance(directory, str) or not directory.strip():
+            continue
+        project_path = Path(directory).expanduser().resolve()
+        if filepath.is_relative_to(project_path):
+            directory_matches.append((len(project_path.parts), project_id))
+    if directory_matches:
+        most_specific_length = max(length for length, _ in directory_matches)
+        path_matches = [
+            project_id
+            for length, project_id in directory_matches
+            if length == most_specific_length
+        ]
+    else:
+        path_matches = []
+    name = metadata.get("project_name") if isinstance(metadata, dict) else None
+    name_matches = [
+        project_id
+        for project_id, project in projects.items()
+        if isinstance(project_id, str)
+        and isinstance(project, dict)
+        and isinstance(name, str)
+        and name.strip()
+        and isinstance(project.get("name"), str)
+        and project["name"].casefold() == name.strip().casefold()
+    ]
+    if path_matches and name_matches:
+        matches = [project_id for project_id in path_matches if project_id in name_matches]
+        if not matches:
+            raise ProjectResolutionError(f"Conflicting project information for {filepath}")
+    else:
+        matches = path_matches or name_matches
+    if not matches:
+        filename_code = filepath.stem.split("_", maxsplit=1)[0].casefold()
+        matches = [
+            project_id
+            for project_id, project in projects.items()
+            if isinstance(project_id, str)
+            and isinstance(project, dict)
+            and filename_code
+            and filename_code in project_codes(project)
+        ]
+    if len(matches) > 1:
+        raise ProjectResolutionError(f"Could not uniquely identify the project for {filepath}")
+    return matches[0] if matches else None
+
+
 FILENAME_ACTIONS = {
     "CharModel": (
         BlenderFileActions.CHARACTER_MODEL.value,
@@ -151,7 +360,9 @@ FILENAME_ACTIONS = {
 }
 
 
-def infer_file_metadata(filepath):
+def infer_file_metadata(
+    filepath, checklists=None, project_id=None, projects=None, file_metadata=None
+):
     parts = Path(filepath).stem.split("_")
     if len(parts) < 4 or not parts[0]:
         return {}
@@ -163,6 +374,8 @@ def infer_file_metadata(filepath):
     status = parts[-2].casefold()
     version = parts[-1]
     details = parts[2:-2]
+    if len(detail_fields) == 1 and details:
+        details = ["_".join(details)]
     if (
         status not in {BlenderFileStatus.WIP.value, BlenderFileStatus.SSOT.value}
         or not version.isdigit()
@@ -176,10 +389,49 @@ def infer_file_metadata(filepath):
         "action": action,
         "status": status,
         "version": version,
-        "checklist": dict(SSOT_CHECKLISTS[action]),
     }
     metadata.update(zip(detail_fields, details))
+    if project_id is None:
+        project_id = project_id_for_filepath(filepath, projects, file_metadata)
+    if (
+        action == BlenderFileActions.CHARACTER_RIG.value
+        and project_id is None
+        and projects
+        and normalize_checklist_definitions(checklists)["specific_character"]
+    ):
+        raise ProjectResolutionError(
+            f"Could not identify the project for character rig {filepath}"
+        )
+    if project_id is not None:
+        metadata["project_id"] = project_id
+    metadata["checklist"] = checklist_for_action(
+        action,
+        metadata.get("character"),
+        checklists,
+        project_id=project_id,
+    )
     return metadata
+
+
+def reconcile_file_checklist(filepath, metadata, definitions=None, projects=None):
+    inferred = infer_file_metadata(
+        filepath,
+        definitions,
+        projects=projects,
+        file_metadata=metadata,
+    )
+    if "checklist" not in inferred:
+        return None
+    existing = metadata.get("checklist", {})
+    if not isinstance(existing, dict) or any(
+        not isinstance(item, str) or not isinstance(checked, bool)
+        for item, checked in existing.items()
+    ):
+        raise ValueError(f"Checklist metadata for {filepath!r} is invalid")
+    return {
+        item: existing.get(item, checked)
+        for item, checked in inferred["checklist"].items()
+    }
 
 
 class BlenderFile:
@@ -192,6 +444,8 @@ class BlenderFile:
         character=None,
         setting=None,
         prop=None,
+        checklists=None,
+        project_id=None,
     ):
         self.project = project
         self.action = action
@@ -200,9 +454,10 @@ class BlenderFile:
         self.character = character
         self.setting = setting
         self.prop = prop
+        self.project_id = project_id
         self.version = 1
         self.status = BlenderFileStatus.WIP
-        self.checklist = self.assign_correct_checklist()
+        self.checklist = self.assign_correct_checklist(checklists)
 
     def version_code(self):
         return f"{self.version:02d}"
@@ -296,6 +551,11 @@ class BlenderFile:
             file_path /= f"Scene {self.scene}"
         return file_path / filename_path
 
-    def assign_correct_checklist(self):
-        self.checklist = dict(SSOT_CHECKLISTS[self.action])
+    def assign_correct_checklist(self, checklists=None):
+        self.checklist = checklist_for_action(
+            self.action,
+            self.character,
+            checklists,
+            project_id=self.project_id,
+        )
         return self.checklist

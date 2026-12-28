@@ -10,6 +10,7 @@ from db.project_structure import ProjectStructure
 from gui.objects.BlenderFile import (
     GRAYBOX_PHASE_ACTIONS,
     BlenderFileActions,
+    ProjectResolutionError,
     infer_file_metadata,
 )
 from gui.objects.Project import Project, Status
@@ -116,7 +117,12 @@ class Populators:
         )
 
     @staticmethod
-    def git_file_rows(selected_notes_emoji, state, show_checklist_percentages=False):
+    def git_file_rows(
+        selected_notes_emoji,
+        state,
+        show_checklist_percentages=False,
+        checklist_definitions=None,
+    ):
         artists = state.get("artists", {})
         files = state.get("files", {})
         if not isinstance(artists, dict):
@@ -164,27 +170,38 @@ class Populators:
             metadata = files.get(filepath, {})
             if not isinstance(metadata, dict):
                 metadata = {}
-            inferred_metadata = infer_file_metadata(filepath)
+            try:
+                inferred_metadata = infer_file_metadata(
+                    filepath,
+                    checklist_definitions,
+                    projects=project_records,
+                    file_metadata=metadata,
+                )
+            except ProjectResolutionError as error:
+                inferred_metadata = {}
+                metadata = {**metadata, "project_resolution_error": str(error)}
             metadata = {**inferred_metadata, **metadata}
-            inferred_checklist = inferred_metadata.get("checklist", {})
+            inferred_checklist = inferred_metadata.get("checklist")
             current_checklist = metadata.get("checklist")
             if isinstance(inferred_checklist, dict):
-                if isinstance(current_checklist, dict):
+                if (
+                    isinstance(current_checklist, dict)
+                    and str(metadata.get("status", "")).casefold() == "ssot"
+                ):
+                    metadata["checklist"] = current_checklist
+                elif isinstance(current_checklist, dict):
                     metadata["checklist"] = {
-                        **inferred_checklist,
-                        **current_checklist,
+                        item: current_checklist.get(item, checked)
+                        for item, checked in inferred_checklist.items()
                     }
                 elif not current_checklist:
                     metadata["checklist"] = inferred_checklist
 
             project_name = metadata.get("project_name", "")
             if not project_name and isinstance(project_records, dict):
-                for record in project_records.values():
-                    if isinstance(record, dict) and filepath.startswith(
-                        str(record.get("directory_path", ""))
-                    ):
-                        project_name = record.get("name", "")
-                        break
+                record = project_records.get(metadata.get("project_id"))
+                if isinstance(record, dict):
+                    project_name = record.get("name", "")
             version = ""
             match = re.search(r"_(\d+)(?=\.blend$)", filepath, re.IGNORECASE)
             if match:

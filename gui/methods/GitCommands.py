@@ -100,6 +100,8 @@ class GitCommandMethods:
                     else None
                 ),
                 prop=prop if action in Populators.PROP_ACTIONS else None,
+                checklists=self._state.get("checklists"),
+                project_id=project.id,
             )
             filepath = blender_file.get_path(
                 project.directory_path,
@@ -113,7 +115,9 @@ class GitCommandMethods:
             if filepath.exists():
                 if not filepath.is_file():
                     raise ValueError(f"The Blender file path is not a file: {filepath}")
-                self._checkout_and_launch(str(filepath), file_metadata)
+                self._checkout_and_launch(
+                    str(filepath), file_metadata, project_id=project.id
+                )
                 return
             filepath.parent.mkdir(parents=True, exist_ok=True)
             bridge = self._ensure_local_bridge()

@@ -8,8 +8,10 @@ from uuid import uuid4
 
 from db.git_metadata_prototype import GitMetadataError
 from fossa_blender.local_bridge import fossa_app_data_path
+from gui.methods.CreatorsChecklists import CreatorsChecklists
 from gui.methods.CreatorsProjectApprovals import CreatorsProjectApprovals
 from gui.methods.GitConfig import GUI_ROOT, PROJECT_ROOT
+from gui.objects.BlenderFile import normalize_checklist_definitions
 
 
 class GitDialogMethods:
@@ -34,7 +36,7 @@ class GitDialogMethods:
         return f"Checked out by {', '.join(displayed_owners)}"
 
     @staticmethod
-    def pending_approval_items(state, artist):
+    def pending_approval_items(state, artist, outstanding=False):
         items = []
         projects = state.get("projects", {})
         if isinstance(projects, dict):
@@ -57,16 +59,16 @@ class GitDialogMethods:
                     else []
                 )
                 requester = pending.get("requester", "Unknown")
-                if (
-                    not pending.get("request_id")
-                    or requester == artist
-                    or artist in approvals
-                    or artist in rejections
-                ):
-                    continue
                 required = pending.get("required_approvals", 2)
                 if not isinstance(required, int) or isinstance(required, bool):
                     required = 2
+                if not pending.get("request_id"):
+                    continue
+                if outstanding:
+                    if artist not in approvals or len(approvals) >= required:
+                        continue
+                elif requester == artist or artist in approvals or artist in rejections:
+                    continue
                 items.append(
                     {
                         "type": "project",
@@ -87,6 +89,26 @@ class GitDialogMethods:
             for filepath, metadata in files.items():
                 if not isinstance(filepath, str) or not isinstance(metadata, dict):
                     continue
+                unlock_approvals = metadata.get("ssot_unlock_approval_names", [])
+                if (
+                    outstanding
+                    and str(metadata.get("status", "")).casefold() == "ssot"
+                    and isinstance(unlock_approvals, list)
+                ):
+                    unlock_approvals = [
+                        name for name in unlock_approvals if isinstance(name, str)
+                    ]
+                    if artist in unlock_approvals and len(unlock_approvals) < 2:
+                        items.append(
+                            {
+                                "type": "unlock",
+                                "filepath": filepath,
+                                "requester": unlock_approvals[0],
+                                "approvals": unlock_approvals,
+                                "rejections": [],
+                                "required_approvals": 2,
+                            }
+                        )
                 if not metadata.get("ssot_promotion_requested"):
                     continue
                 requester = metadata.get("ssot_promotion_requested_by", "Unknown")
@@ -102,7 +124,10 @@ class GitDialogMethods:
                     if isinstance(rejections, list)
                     else []
                 )
-                if requester == artist or artist in approvals or artist in rejections:
+                if outstanding:
+                    if artist not in approvals or len(approvals) >= 2:
+                        continue
+                elif requester == artist or artist in approvals or artist in rejections:
                     continue
                 checklist = metadata.get("checklist", {})
                 if not isinstance(checklist, dict):
@@ -124,6 +149,45 @@ class GitDialogMethods:
                         "approvals": approvals,
                         "rejections": rejections,
                         "required_approvals": 2,
+                    }
+                )
+        pending = state.get("pending_checklist_change")
+        if isinstance(pending, dict) and pending.get("status") == "pending":
+            approvals = pending.get("approvals", [])
+            rejections = pending.get("rejections", [])
+            approvals = (
+                [name for name in approvals if isinstance(name, str)]
+                if isinstance(approvals, list)
+                else []
+            )
+            rejections = (
+                [name for name in rejections if isinstance(name, str)]
+                if isinstance(rejections, list)
+                else []
+            )
+            required = pending.get("required_approvals", 2)
+            if not isinstance(required, int) or isinstance(required, bool):
+                required = 2
+            requester = pending.get("requester", "Unknown")
+            eligible = (
+                artist in approvals and len(approvals) < required
+                if outstanding
+                else len(approvals) < required
+                and requester != artist
+                and artist not in approvals
+                and artist not in rejections
+            )
+            if pending.get("request_id") and eligible:
+                items.append(
+                    {
+                        "type": "checklist",
+                        "request_id": str(pending["request_id"]),
+                        "requester": str(requester),
+                        "approvals": approvals,
+                        "rejections": rejections,
+                        "required_approvals": required,
+                        "current": pending.get("base_checklists", {}),
+                        "proposed": pending.get("proposed_checklists", {}),
                     }
                 )
         return sorted(
@@ -172,7 +236,7 @@ class GitDialogMethods:
         body.pack(fill="both", expand=True)
         ttk.Label(
             body,
-            text="Review each project change or SSOT request that needs your decision.",
+            text="Review each project, checklist, or SSOT request that needs your decision.",
             wraplength=740,
             justify="left",
         ).pack(fill="x", pady=(0, 8))
@@ -250,6 +314,73 @@ class GitDialogMethods:
         CreatorsProjectApprovals.fit_dialog_to_content(popup, 780, 620)
         return popup
 
+    def _show_outstanding_approvals(self):
+        if self.repository is None or not self.selected_who:
+            messagebox.showerror(
+                "Outstanding approvals unavailable",
+                "Connect to Git and select your artist identity first.",
+                parent=self.main_window,
+            )
+            return
+        existing_popup = getattr(self, "_outstanding_approvals_window", None)
+        if existing_popup is not None and existing_popup.winfo_exists():
+            existing_popup.lift()
+            return existing_popup
+        try:
+            self._state = self.repository.read()
+        except (GitMetadataError, OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not load outstanding approvals",
+                str(error),
+                parent=self.main_window,
+            )
+            return
+
+        popup = tk.Toplevel(self.main_window)
+        self._outstanding_approvals_window = popup
+        popup.title("Outstanding Approvals")
+        popup.geometry("780x620")
+        popup.minsize(580, 400)
+        popup.transient(self.main_window)
+        body = ttk.Frame(popup, padding=10)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text="Your approvals that are still waiting for another approval.",
+            wraplength=740,
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
+        scroll_frame = ttk.Frame(body)
+        scroll_frame.pack(fill="both", expand=True)
+        canvas = tk.Canvas(scroll_frame, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(scroll_frame, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        cards = ttk.Frame(canvas)
+        cards_window = canvas.create_window((0, 0), window=cards, anchor="nw")
+        cards.bind(
+            "<Configure>",
+            lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(cards_window, width=event.width),
+        )
+        items = self.pending_approval_items(
+            self._state, self.selected_who, outstanding=True
+        )
+        if not items:
+            ttk.Label(cards, text="No outstanding approvals.").pack(
+                anchor="w", padx=8, pady=8
+            )
+        for item in items:
+            self._create_pending_approval_card(
+                cards, item, popup, None, None, read_only=True
+            )
+        CreatorsProjectApprovals.fit_dialog_to_content(popup, 780, 620)
+        return popup
+
     def _mark_pending_approval_opened(self, parent):
         try:
             self.mark_pending_approval_opened()
@@ -273,20 +404,24 @@ class GitDialogMethods:
         popup,
         status,
         refresh_cards,
+        read_only=False,
     ):
         is_project = item["type"] == "project"
-        title = (
-            f"Project change: {item['project_name']}"
-            if is_project
-            else f"SSOT request: {item['filepath']}"
-        )
+        if is_project:
+            title = f"Project change: {item['project_name']}"
+        elif item["type"] == "checklist":
+            title = "Checklist change"
+        elif item["type"] == "unlock":
+            title = f"SSOT unlock: {item['filepath']}"
+        else:
+            title = f"SSOT request: {item['filepath']}"
         card = ttk.LabelFrame(parent, text=title, padding=10)
         card.pack(fill="x", expand=True, padx=4, pady=5)
         ttk.Label(
             card,
             text=f"Requested by: {item['requester']}",
         ).pack(anchor="w")
-        if not is_project:
+        if item["type"] == "ssot":
             if item["action"]:
                 ttk.Label(card, text=f"Action: {item['action']}").pack(anchor="w")
             checkout_status = self.file_checkout_status(
@@ -329,10 +464,24 @@ class GitDialogMethods:
                 wraplength=700,
                 justify="left",
             ).pack(anchor="w", fill="x", pady=(0, 5))
+        elif item["type"] == "checklist":
+            change_summary = CreatorsChecklists._describe_changes(
+                normalize_checklist_definitions(item["current"]),
+                normalize_checklist_definitions(item["proposed"]),
+            )
+            ttk.Label(
+                card,
+                text=change_summary,
+                wraplength=700,
+                justify="left",
+            ).pack(anchor="w", fill="x", pady=(0, 5))
+
+        if read_only:
+            return
 
         buttons = ttk.Frame(card)
         buttons.pack(fill="x", pady=(4, 0))
-        if not is_project:
+        if item["type"] == "ssot":
             files = self._state.get("files", {})
             file_metadata = (
                 files.get(item["filepath"], {}) if isinstance(files, dict) else {}
@@ -392,6 +541,16 @@ class GitDialogMethods:
                         uuid4().hex,
                         item["project_id"],
                         self.selected_who,
+                    )
+                result = None
+            elif item["type"] == "checklist":
+                if approved:
+                    self.repository.transact_approve_checklist_change(
+                        uuid4().hex, item["request_id"], self.selected_who
+                    )
+                else:
+                    self.repository.transact_reject_checklist_change(
+                        uuid4().hex, item["request_id"], self.selected_who
                     )
                 result = None
             elif approved:

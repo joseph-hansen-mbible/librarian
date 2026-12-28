@@ -11,6 +11,12 @@ from threading import RLock
 from urllib.parse import urlsplit
 
 from db.project_structure import ProjectStructure
+from gui.objects.BlenderFile import (
+    normalize_checklist_definitions,
+    project_codes,
+    project_id_for_filepath,
+    reconcile_file_checklist,
+)
 
 
 class GitMetadataError(RuntimeError):
@@ -44,6 +50,42 @@ class GitMetadataRepository:
         "ssot_promotion_approval_log": "unlock_approval_log",
         "ssot_promotion_rejection_log": "unlock_rejection_log",
     }
+
+    @staticmethod
+    def resolve_known_file_path(state, filepath):
+        paths = set()
+        files = state.get("files", {})
+        if not isinstance(files, dict):
+            raise GitMetadataError("Files state must be a JSON object")
+        paths.update(path for path in files if isinstance(path, str) and path)
+        artists = state.get("artists", {})
+        if not isinstance(artists, dict):
+            raise GitMetadataError("Artists state must be a JSON object")
+        for artist_state in artists.values():
+            if not isinstance(artist_state, dict):
+                continue
+            current = artist_state.get("current_file")
+            if isinstance(current, str) and current:
+                paths.add(current)
+            recent = artist_state.get("recent_files", [])
+            if isinstance(recent, list):
+                paths.update(
+                    path for path in recent if isinstance(path, str) and path
+                )
+
+        def identity(path):
+            normalized = os.path.normcase(os.path.normpath(path))
+            if os.path.isabs(normalized):
+                return os.path.normcase(os.path.realpath(normalized))
+            return normalized
+
+        requested = identity(filepath)
+        matches = [path for path in paths if identity(path) == requested]
+        if len(matches) > 1:
+            raise GitMetadataConflict(
+                f"Multiple metadata paths refer to {filepath!r}: {sorted(matches)!r}"
+            )
+        return matches[0] if matches else None
 
     @classmethod
     def connect(
@@ -289,6 +331,15 @@ class GitMetadataRepository:
             or version != self.SCHEMA_VERSION
         ):
             raise GitMetadataError(f"Unsupported metadata schema version: {version!r}")
+        if "checklists" in state:
+            try:
+                state["checklists"] = self._validate_checklist_definitions(
+                    state["checklists"]
+                )
+            except ValueError as error:
+                raise GitMetadataError(
+                    f"Checklist definitions are invalid: {error}"
+                ) from error
         return self._normalize_legacy_ssot_promotion_fields(state)
 
     @classmethod
@@ -532,8 +583,13 @@ class GitMetadataRepository:
         ):
             raise ValueError("Initial checklist must map names to booleans")
         opened_at = datetime.now(timezone.utc).isoformat()
+        requested_filepath = filepath
 
         def reserve(state):
+            filepath = (
+                self.resolve_known_file_path(state, requested_filepath)
+                or requested_filepath
+            )
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
@@ -544,6 +600,20 @@ class GitMetadataRepository:
             if not isinstance(file_metadata, dict):
                 raise GitMetadataError(
                     f"Metadata for {filepath!r} must be a JSON object"
+                )
+            requested_project = initial_metadata.get("project_id")
+            stored_project = file_metadata.get("project_id")
+            if (
+                requested_project
+                and not stored_project
+                and file_metadata.get("project_name")
+            ):
+                stored_project = project_id_for_filepath(
+                    filepath, state.get("projects"), file_metadata
+                )
+            if requested_project and stored_project and requested_project != stored_project:
+                raise GitMetadataConflict(
+                    "The selected project does not match the file's stored project"
                 )
             if str(file_metadata.get("status", "")).casefold() == "ssot":
                 raise GitMetadataConflict(
@@ -596,6 +666,8 @@ class GitMetadataRepository:
                         or file_metadata[name] == ""
                     ):
                         file_metadata[name] = deepcopy(value)
+            if filepath in files:
+                self._reconcile_file_metadata(state, filepath, file_metadata)
             artist_state["current_file"] = filepath
             artist_state["blender_open"] = True
             recent_files = artist_state.setdefault("recent_files", [])
@@ -645,7 +717,13 @@ class GitMetadataRepository:
         ):
             raise ValueError("File checklist must map names to booleans")
 
+        requested_filepath = filepath
+
         def register(state):
+            filepath = (
+                self.resolve_known_file_path(state, requested_filepath)
+                or requested_filepath
+            )
             files = state.setdefault("files", {})
             if not isinstance(files, dict):
                 raise GitMetadataError("Files state must be a JSON object")
@@ -660,6 +738,7 @@ class GitMetadataRepository:
                         f"File metadata for {filepath!r} changed before registration"
                     )
             file_metadata.update(deepcopy(normalized_metadata))
+            self._reconcile_file_metadata(state, filepath, file_metadata)
             return True
 
         return self.transact(operation_id, register)
@@ -742,6 +821,7 @@ class GitMetadataRepository:
                 raise GitMetadataError("Files and artists must be JSON objects")
             added = 0
             for filepath, metadata in normalized_entries:
+                filepath = self.resolve_known_file_path(state, filepath) or filepath
                 if filepath in files:
                     existing = files[filepath]
                     if not isinstance(existing, dict):
@@ -763,6 +843,7 @@ class GitMetadataRepository:
                         f"{filepath!r} is checked out by {owner!r}"
                     )
                 files[filepath] = deepcopy(metadata)
+                self._reconcile_file_metadata(state, filepath, files[filepath])
                 added += 1
             return added
 
@@ -772,8 +853,11 @@ class GitMetadataRepository:
     def _file_metadata_updates(checklist, notes, increment):
         updates = {}
         if checklist is not None:
-            if not isinstance(checklist, dict):
-                raise ValueError("Checklist metadata must be a JSON object")
+            if not isinstance(checklist, dict) or any(
+                not isinstance(name, str) or not isinstance(checked, bool)
+                for name, checked in checklist.items()
+            ):
+                raise ValueError("Checklist metadata must map names to booleans")
             updates["checklist"] = deepcopy(checklist)
         if notes is not None:
             if not isinstance(notes, str):
@@ -786,6 +870,34 @@ class GitMetadataRepository:
         if not updates:
             raise ValueError("At least one file metadata field must be provided")
         return updates
+
+    @staticmethod
+    def _reconcile_file_metadata(state, filepath, metadata):
+        checklist = reconcile_file_checklist(
+            filepath,
+            metadata,
+            state.get("checklists"),
+            state.get("projects"),
+        )
+        if checklist is not None:
+            metadata["checklist"] = checklist
+            project_id = project_id_for_filepath(
+                filepath, state.get("projects"), metadata
+            )
+            if project_id is not None:
+                metadata["project_id"] = project_id
+        return checklist
+
+    @classmethod
+    def _apply_file_metadata_updates(cls, state, filepath, metadata, updates):
+        updates = deepcopy(updates)
+        if "checklist" in updates:
+            previous = metadata.get("checklist", {})
+            if not isinstance(previous, dict):
+                raise GitMetadataError(f"Checklist metadata for {filepath!r} is invalid")
+            updates["checklist"] = {**previous, **updates["checklist"]}
+        metadata.update(updates)
+        cls._reconcile_file_metadata(state, filepath, metadata)
 
     def transact_update_file_metadata(
         self,
@@ -802,8 +914,13 @@ class GitMetadataRepository:
         if not artist or not filepath:
             raise ValueError("Artist and filepath must not be empty")
         updates = self._file_metadata_updates(checklist, notes, increment)
+        requested_filepath = filepath
 
         def update(state):
+            filepath = (
+                self.resolve_known_file_path(state, requested_filepath)
+                or requested_filepath
+            )
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
@@ -824,7 +941,7 @@ class GitMetadataRepository:
                 raise GitMetadataError(
                     f"Metadata for {filepath!r} must be a JSON object"
                 )
-            file_metadata.update(deepcopy(updates))
+            self._apply_file_metadata_updates(state, filepath, file_metadata, updates)
             return True
 
         return self.transact(operation_id, update)
@@ -848,8 +965,13 @@ class GitMetadataRepository:
             if any(value is not None for value in (checklist, notes, increment))
             else {}
         )
+        requested_filepath = filepath
 
         def checkin(state):
+            filepath = (
+                self.resolve_known_file_path(state, requested_filepath)
+                or requested_filepath
+            )
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
@@ -870,7 +992,7 @@ class GitMetadataRepository:
                 raise GitMetadataError(
                     f"Metadata for {filepath!r} must be a JSON object"
                 )
-            file_metadata.update(deepcopy(updates))
+            self._apply_file_metadata_updates(state, filepath, file_metadata, updates)
             file_metadata["last_checked_in_by"] = artist
             artist_state["current_file"] = ""
             artist_state["blender_open"] = False
@@ -899,8 +1021,13 @@ class GitMetadataRepository:
         }:
             raise ValueError(f"Unsupported checkout release reason {reason!r}")
         released_at = datetime.now(timezone.utc).isoformat()
+        requested_filepath = filepath
 
         def release(state):
+            filepath = (
+                self.resolve_known_file_path(state, requested_filepath)
+                or requested_filepath
+            )
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
@@ -968,8 +1095,31 @@ class GitMetadataRepository:
             notes,
             {"from": source_filepath, "to": target_filepath},
         )
+        requested_source = source_filepath
+        requested_target = target_filepath
 
         def increment(state):
+            source_filepath = (
+                self.resolve_known_file_path(state, requested_source) or requested_source
+            )
+            known_target = self.resolve_known_file_path(state, requested_target)
+            target_filepath = known_target or requested_target
+            if (
+                known_target is None
+                and os.path.realpath(os.path.dirname(requested_source))
+                == os.path.realpath(os.path.dirname(requested_target))
+            ):
+                target_filepath = os.path.join(
+                    os.path.dirname(source_filepath), os.path.basename(requested_target)
+                )
+            if source_filepath == target_filepath:
+                raise GitMetadataConflict(
+                    "Increment target must differ from the source file"
+                )
+            resolved_updates = {
+                **updates,
+                "increment": {"from": source_filepath, "to": target_filepath},
+            }
             artists = state.setdefault("artists", {})
             if not isinstance(artists, dict):
                 raise GitMetadataError("Artists state must be a JSON object")
@@ -1004,7 +1154,9 @@ class GitMetadataRepository:
                     f"Metadata for {source_filepath!r} must be a JSON object"
                 )
             files[target_filepath] = deepcopy(source_metadata)
-            files[target_filepath].update(deepcopy(updates))
+            self._apply_file_metadata_updates(
+                state, target_filepath, files[target_filepath], resolved_updates
+            )
             artist_state["current_file"] = target_filepath
             artist_state["blender_open"] = True
             recent_files = artist_state.setdefault("recent_files", [])
@@ -1068,6 +1220,7 @@ class GitMetadataRepository:
             file_metadata = files.get(filepath)
             if not isinstance(file_metadata, dict):
                 raise GitMetadataConflict("Unknown Blender file")
+            self._reconcile_file_metadata(state, filepath, file_metadata)
             checklist = file_metadata.get("checklist", {})
             if not isinstance(checklist, dict) or not checklist:
                 raise GitMetadataConflict("This Blender file has no SSOT checklist")
@@ -1216,6 +1369,14 @@ class GitMetadataRepository:
                 raise GitMetadataConflict("Unknown Blender file")
             if not file_metadata.get("ssot_promotion_requested"):
                 raise GitMetadataConflict("No SSOT promotion has been requested")
+            self._reconcile_file_metadata(state, filepath, file_metadata)
+            checklist = file_metadata.get("checklist", {})
+            if (
+                not isinstance(checklist, dict)
+                or not checklist
+                or any(value is not True for value in checklist.values())
+            ):
+                raise GitMetadataConflict("The current SSOT checklist must be complete")
             requester = file_metadata.get("ssot_promotion_requested_by")
             if reviewer == requester:
                 raise GitMetadataConflict(
@@ -1278,7 +1439,8 @@ class GitMetadataRepository:
             promotion = None
             if len(approvals) >= 2:
                 target_filepath = self._ssot_target_filepath(filepath)
-                if target_filepath in files:
+                existing_target = self.resolve_known_file_path(state, target_filepath)
+                if existing_target in files:
                     raise GitMetadataConflict(
                         f"SSOT target {target_filepath!r} already has metadata"
                     )
@@ -1615,7 +1777,8 @@ class GitMetadataRepository:
                 or promotion.get("target_filepath") != target_filepath
             ):
                 raise GitMetadataConflict("The pending SSOT promotion has changed")
-            if target_filepath in files:
+            existing_target = self.resolve_known_file_path(state, target_filepath)
+            if existing_target in files:
                 raise GitMetadataConflict(
                     f"SSOT target {target_filepath!r} already has metadata"
                 )
@@ -1683,6 +1846,282 @@ class GitMetadataRepository:
             raise ValueError("Project structure must be a JSON object")
         return ProjectStructure.Normalize(structure)
 
+    @staticmethod
+    def _validate_checklist_definitions(definitions):
+        if not isinstance(definitions, dict):
+            raise ValueError("Checklist definitions must be a JSON object")
+        normalized = normalize_checklist_definitions(definitions)
+        if normalized != definitions:
+            raise ValueError("Checklist definitions must be complete and normalized")
+        return normalized
+
+    @staticmethod
+    def _pending_checklist_change(state, request_id):
+        request = state.get("pending_checklist_change")
+        if not isinstance(request, dict) or request.get("status") != "pending":
+            raise GitMetadataConflict("There is no pending checklist change")
+        if request.get("request_id") != request_id:
+            raise GitMetadataConflict("The pending checklist change has changed")
+        return request
+
+    @staticmethod
+    def _ensure_ssot_checklists_editable(projects, decision):
+        if not isinstance(projects, dict):
+            raise GitMetadataError("Projects state must be a JSON object")
+        for project_id, project in projects.items():
+            structure = project.get("structure", {}) if isinstance(project, dict) else {}
+            status = structure.get("status") if isinstance(structure, dict) else None
+            if status in {"Active", "Postponed"}:
+                raise GitMetadataConflict(
+                    f"SSOT checklists cannot be {decision} while a project "
+                    f"is {status.lower()} ({project_id})"
+                )
+
+    def transact_submit_checklist_change(
+        self,
+        operation_id,
+        request_id,
+        requester,
+        base_checklists,
+        proposed_checklists,
+    ):
+        request_id = str(request_id).strip()
+        requester = str(requester).strip()
+        if not request_id or not requester:
+            raise ValueError("Request ID and requester must not be empty")
+        normalized_base = self._validate_checklist_definitions(base_checklists)
+        normalized_proposal = self._validate_checklist_definitions(
+            proposed_checklists
+        )
+        if normalized_base == normalized_proposal:
+            raise ValueError("Checklist changes must include at least one edit")
+        requested_at = datetime.now(timezone.utc).isoformat()
+
+        def submit(state):
+            current = state.get("checklists")
+            if current is None:
+                current = normalize_checklist_definitions()
+            current = self._validate_checklist_definitions(current)
+            if current != normalized_base:
+                raise GitMetadataConflict(
+                    "Checklists changed since this proposal was prepared"
+                )
+            pending = state.get("pending_checklist_change")
+            if isinstance(pending, dict) and pending.get("status") == "pending":
+                raise GitMetadataConflict(
+                    "Another checklist change is already awaiting approval"
+                )
+            history = state.setdefault("checklist_change_history", [])
+            if not isinstance(history, list):
+                raise GitMetadataError(
+                    "Checklist change history must be a JSON array"
+                )
+            if any(
+                isinstance(change, dict)
+                and change.get("request_id") == request_id
+                for change in history
+            ) or (
+                isinstance(pending, dict)
+                and pending.get("request_id") == request_id
+            ):
+                raise GitMetadataConflict(
+                    f"Checklist change request {request_id!r} already exists"
+                )
+
+            if current["ssot"] != normalized_proposal["ssot"]:
+                self._ensure_ssot_checklists_editable(state.get("projects", {}), "changed")
+
+            state["checklists"] = deepcopy(current)
+            state["pending_checklist_change"] = {
+                "request_id": request_id,
+                "requester": requester,
+                "base_checklists": deepcopy(normalized_base),
+                "proposed_checklists": deepcopy(normalized_proposal),
+                "status": "pending",
+                "approvals": [],
+                "rejections": [],
+                "required_approvals": ProjectStructure.REQUIRED_APPROVALS,
+                "requested_at": requested_at,
+            }
+            return request_id
+
+        return self.transact(operation_id, submit)
+
+    def transact_approve_checklist_change(self, operation_id, request_id, reviewer):
+        request_id = str(request_id).strip()
+        reviewer = str(reviewer).strip()
+        if not request_id or not reviewer:
+            raise ValueError("Request ID and reviewer must not be empty")
+        decided_at = datetime.now(timezone.utc).isoformat()
+
+        def approve(state):
+            request = self._pending_checklist_change(state, request_id)
+            if reviewer == request.get("requester"):
+                raise GitMetadataConflict(
+                    "The requester cannot approve their own checklist change"
+                )
+            approvals = request.setdefault("approvals", [])
+            rejections = request.setdefault("rejections", [])
+            if not isinstance(approvals, list) or not isinstance(rejections, list):
+                raise GitMetadataError(
+                    "Checklist approvals and rejections must be JSON arrays"
+                )
+            if reviewer in approvals:
+                raise GitMetadataConflict(
+                    f"{reviewer!r} has already approved this checklist change"
+                )
+            if reviewer in rejections:
+                raise GitMetadataConflict(
+                    f"{reviewer!r} has already rejected this checklist change"
+                )
+            approvals.append(reviewer)
+            required = request.get("required_approvals")
+            if required != ProjectStructure.REQUIRED_APPROVALS:
+                raise GitMetadataError("Checklist approval threshold is invalid")
+            if len(approvals) >= required:
+                projects = state.get("projects", {})
+                base = self._validate_checklist_definitions(request.get("base_checklists"))
+                current = self._validate_checklist_definitions(state.get("checklists", {}))
+                if current != base:
+                    raise GitMetadataConflict(
+                        "Checklists changed while the proposal was pending"
+                    )
+                proposed = self._validate_checklist_definitions(
+                    request.get("proposed_checklists")
+                )
+                request["base_checklists"] = base
+                request["proposed_checklists"] = proposed
+                if current["ssot"] != proposed["ssot"]:
+                    self._ensure_ssot_checklists_editable(projects, "approved")
+                files = state.get("files", {})
+                if not isinstance(files, dict):
+                    raise GitMetadataError("Files state must be a JSON object")
+                for filepath, metadata in files.items():
+                    if not isinstance(filepath, str) or not isinstance(metadata, dict):
+                        raise GitMetadataError("File metadata is invalid")
+                    if (
+                        str(metadata.get("status", "")).casefold() == "ssot"
+                        or metadata.get("ssot_promotion_ready")
+                    ):
+                        continue
+                    before = reconcile_file_checklist(filepath, metadata, current, projects)
+                    after = reconcile_file_checklist(filepath, metadata, proposed, projects)
+                    if before is None or before == after:
+                        continue
+                    if isinstance(metadata.get("ssot_promotion_pending"), dict):
+                        raise GitMetadataConflict(
+                            f"Complete or discard the pending SSOT copy for {filepath!r} "
+                            "before approving this checklist change"
+                        )
+                    if metadata.get("ssot_promotion_requested"):
+                        history = metadata.get("ssot_promotion_history")
+                        if not isinstance(history, list):
+                            raise GitMetadataError("SSOT promotion history is invalid")
+                        request_record = next(
+                            (
+                                record for record in history
+                                if isinstance(record, dict)
+                                and record.get("request_id")
+                                == metadata.get("ssot_promotion_request_id")
+                            ),
+                            None,
+                        )
+                        if request_record is None:
+                            raise GitMetadataError("SSOT promotion request history is missing")
+                        request_record["status"] = "invalidated"
+                        request_record["invalidated_at"] = decided_at
+                        request_record["invalidation_reason"] = "checklist_changed"
+                        metadata["ssot_promotion_requested"] = False
+                        metadata["ssot_promotion_approval_names"] = []
+                        metadata["ssot_promotion_rejection_names"] = []
+                        metadata["ssot_promotion_approvals"] = 0
+                    metadata["checklist"] = after
+                    project_id = project_id_for_filepath(filepath, projects, metadata)
+                    if project_id is not None:
+                        metadata["project_id"] = project_id
+                state["checklists"] = proposed
+                request["status"] = "approved"
+                request["decided_at"] = decided_at
+                self._archive_checklist_change(state, request)
+            return len(approvals)
+
+        return self.transact(operation_id, approve)
+
+    def transact_reject_checklist_change(self, operation_id, request_id, reviewer):
+        request_id = str(request_id).strip()
+        reviewer = str(reviewer).strip()
+        if not request_id or not reviewer:
+            raise ValueError("Request ID and reviewer must not be empty")
+        decided_at = datetime.now(timezone.utc).isoformat()
+
+        def reject(state):
+            request = self._pending_checklist_change(state, request_id)
+            if reviewer == request.get("requester"):
+                raise GitMetadataConflict(
+                    "The requester cannot reject their own checklist change"
+                )
+            approvals = request.setdefault("approvals", [])
+            rejections = request.setdefault("rejections", [])
+            if not isinstance(approvals, list) or not isinstance(rejections, list):
+                raise GitMetadataError(
+                    "Checklist approvals and rejections must be JSON arrays"
+                )
+            if reviewer in approvals:
+                raise GitMetadataConflict(
+                    f"{reviewer!r} has already approved this checklist change"
+                )
+            if reviewer in rejections:
+                raise GitMetadataConflict(
+                    f"{reviewer!r} has already rejected this checklist change"
+                )
+            rejections.append(reviewer)
+            request["status"] = "rejected"
+            request["decided_at"] = decided_at
+            self._archive_checklist_change(state, request)
+            return True
+
+        return self.transact(operation_id, reject)
+
+    def transact_withdraw_checklist_change(self, operation_id, request_id, requester):
+        request_id = str(request_id).strip()
+        requester = str(requester).strip()
+        if not request_id or not requester:
+            raise ValueError("Request ID and requester must not be empty")
+        withdrawn_at = datetime.now(timezone.utc).isoformat()
+
+        def withdraw(state):
+            request = self._pending_checklist_change(state, request_id)
+            if request.get("requester") != requester:
+                raise GitMetadataConflict(
+                    "Only the requester can withdraw checklist changes"
+                )
+            request["status"] = "withdrawn"
+            request["decided_at"] = withdrawn_at
+            self._archive_checklist_change(state, request)
+            return True
+
+        return self.transact(operation_id, withdraw)
+
+    @staticmethod
+    def _archive_checklist_change(state, request):
+        history = state.setdefault("checklist_change_history", [])
+        if not isinstance(history, list):
+            raise GitMetadataError("Checklist change history must be a JSON array")
+        history.append(deepcopy(request))
+        state["pending_checklist_change"] = None
+
+    @staticmethod
+    def _ensure_project_code_available(projects, project_id, structure):
+        code = structure.get("project_code", "").strip().casefold()
+        if not code:
+            return
+        for other_id, other_project in projects.items():
+            if other_id != project_id and code in project_codes(other_project):
+                raise GitMetadataConflict(
+                    f"Project code {structure['project_code']!r} is already "
+                    f"used or reserved by project {other_id!r}"
+                )
+
     def transact_create_project(
         self,
         operation_id,
@@ -1704,6 +2143,7 @@ class GitMetadataRepository:
                 raise GitMetadataError("Projects state must be a JSON object")
             if project_id in projects:
                 raise GitMetadataConflict(f"Project {project_id!r} already exists")
+            self._ensure_project_code_available(projects, project_id, normalized_structure)
             projects[project_id] = {
                 "name": name,
                 "directory_path": directory_path,
@@ -1753,6 +2193,10 @@ class GitMetadataRepository:
             if current_structure != normalized_base:
                 raise GitMetadataConflict(
                     "Project changed since this proposal was prepared"
+                )
+            if current_structure["project_code"] != normalized_proposal["project_code"]:
+                self._ensure_project_code_available(
+                    projects, project_id, normalized_proposal
                 )
 
             pending = project.get("pending_change")
@@ -1860,9 +2304,12 @@ class GitMetadataRepository:
                     raise GitMetadataError(
                         "Pending project proposal has no valid structure"
                     )
-                project["structure"] = self._normalize_project_structure(
-                    proposed_structure
-                )
+                normalized_proposal = self._normalize_project_structure(proposed_structure)
+                if current_structure["project_code"] != normalized_proposal["project_code"]:
+                    self._ensure_project_code_available(
+                        state["projects"], project_id, normalized_proposal
+                    )
+                project["structure"] = normalized_proposal
                 request["status"] = "approved"
                 request["decided_at"] = decided_at
                 self._archive_project_change(project, request)

@@ -1,10 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-import os
-
 from db.git_metadata_prototype import (
     GitMetadataConflict,
     GitMetadataError,
+    GitMetadataRepository,
 )
 from gui.objects.BlenderFile import infer_file_metadata
 
@@ -37,13 +36,6 @@ class GitMetadataBridgeProcessor:
     def _process(self, request):
         request_id = request["request_id"]
         try:
-            if request["action"] == "checkout":
-                filepath = self._required_text(request["payload"], "filepath")
-                state = self.repository.read()
-                request["_is_all_files_entry"] = self._is_managed_filepath(
-                    state,
-                    filepath,
-                )
             result = self._dispatch(request)
         except GitMetadataConflict as error:
             self.bridge.fail(
@@ -87,11 +79,9 @@ class GitMetadataBridgeProcessor:
         operation_id = request["request_id"]
         if action == "checkout":
             filepath = self._required_text(payload, "filepath")
-            is_all_files_entry = request.get("_is_all_files_entry")
-            if is_all_files_entry is None:
-                state = self.repository.read()
-                is_all_files_entry = self._is_managed_filepath(state, filepath)
-            if not is_all_files_entry:
+            state = self.repository.read()
+            request["_is_all_files_entry"] = self._is_managed_filepath(state, filepath)
+            if not request["_is_all_files_entry"]:
                 return {
                     "filepath": filepath,
                     "managed": False,
@@ -106,7 +96,10 @@ class GitMetadataBridgeProcessor:
             )
             state = self.repository.read_local()
             files = state.get("files", {})
-            file_metadata = files.get(filepath, {}) if isinstance(files, dict) else {}
+            stored_filepath = GitMetadataRepository.resolve_known_file_path(state, filepath)
+            file_metadata = (
+                files.get(stored_filepath, {}) if isinstance(files, dict) else {}
+            )
             return {
                 "filepath": filepath,
                 "managed": True,
@@ -179,33 +172,13 @@ class GitMetadataBridgeProcessor:
 
     @staticmethod
     def _is_managed_filepath(state, filepath):
-        normalized_filepath = os.path.normcase(os.path.normpath(filepath))
-        known_paths = set()
-        files = state.get("files", {})
-        if isinstance(files, dict):
-            known_paths.update(path for path in files if isinstance(path, str))
-        artists = state.get("artists", {})
-        if isinstance(artists, dict):
-            for artist_state in artists.values():
-                if not isinstance(artist_state, dict):
-                    continue
-                current_file = artist_state.get("current_file")
-                if isinstance(current_file, str) and current_file:
-                    known_paths.add(current_file)
-                recent_files = artist_state.get("recent_files", [])
-                if isinstance(recent_files, list):
-                    known_paths.update(
-                        path
-                        for path in recent_files
-                        if isinstance(path, str) and path
-                    )
-        return any(
-            os.path.normcase(os.path.normpath(path)) == normalized_filepath
-            for path in known_paths
-        )
+        return GitMetadataRepository.resolve_known_file_path(state, filepath) is not None
 
     @staticmethod
     def _record_open_failure(state, artist, filepath, message):
+        filepath = (
+            GitMetadataRepository.resolve_known_file_path(state, filepath) or filepath
+        )
         files = state.setdefault("files", {})
         if not isinstance(files, dict):
             raise GitMetadataError("Files state must be a JSON object")

@@ -100,6 +100,10 @@ class CreatorsMaintab:
             label="Pending Approvals",
             command=ref._show_pending_approvals,
         )
+        tools_menu.add_command(
+            label="Outstanding Approvals",
+            command=ref._show_outstanding_approvals,
+        )
         menu_bar.add_cascade(label="Tools", menu=tools_menu)
         
         help_menu = tk.Menu(menu_bar, tearoff=False)

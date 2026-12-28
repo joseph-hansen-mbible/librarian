@@ -48,6 +48,7 @@ STATE = {
     "pending": {},
     "checkin_requests": {},
     "checkout_started_at": 0.0,
+    "checkout_baseline": None,
     "load_snapshot": None,
     "load_generation": 0,
     "increment_request": "",
@@ -513,11 +514,9 @@ def _process_launch_command():
 
 
 def _load_metadata(metadata):
-    checklist = metadata.get("checklist", {})
-    if not isinstance(checklist, dict) or not checklist:
-        checklist = _initial_checklist() or (
-            checklist if isinstance(checklist, dict) else {}
-        )
+    checklist = metadata.get("checklist")
+    if not isinstance(checklist, dict):
+        checklist = _initial_checklist()
     notes = metadata.get("notes", "")
     if not isinstance(notes, str):
         notes = ""
@@ -541,6 +540,32 @@ def _load_metadata(metadata):
         window_manager.fossa_notes = notes
     finally:
         STATE["loading_metadata"] = False
+
+
+def _load_checkout_metadata(metadata):
+    baseline = STATE["checkout_baseline"]
+    if not STATE["metadata_dirty"]:
+        _load_metadata(metadata)
+        return
+    if not isinstance(baseline, dict):
+        return
+    metadata = dict(metadata)
+    checklist = metadata.get("checklist")
+    current = _current_checklist()
+    if isinstance(checklist, dict):
+        original = baseline["checklist"]
+        metadata["checklist"] = {
+            name: current[name]
+            if name in original and name in current and current[name] != original[name]
+            else checked
+            for name, checked in checklist.items()
+        }
+    else:
+        metadata["checklist"] = current
+    notes = _current_notes()
+    if notes != baseline["notes"]:
+        metadata["notes"] = notes
+    _load_metadata(metadata)
 
 
 def _handle_response(request_id, request, response):
@@ -679,14 +704,13 @@ def _handle_response(request_id, request, response):
             STATE["checkout_started_at"] = 0.0
             metadata = result.get("file_metadata", {})
             metadata_dirty = STATE["metadata_dirty"]
-            if not metadata_dirty:
-                _load_metadata(metadata if isinstance(metadata, dict) else {})
+            _load_checkout_metadata(metadata if isinstance(metadata, dict) else {})
             STATE["checkout"] = "checked_out"
             STATE["sync_error"] = ""
             if (
                 metadata_dirty
                 or isinstance(metadata, dict)
-                and not metadata.get("checklist")
+                and "checklist" not in metadata
                 and STATE["checklist"]
             ):
                 _queue_file_metadata()
@@ -819,6 +843,10 @@ def _poll_bridge():
             STATE["filepath"] = filepath
             STATE["checkout"] = "checkout_pending"
             STATE["checkout_started_at"] = 0.0
+            STATE["checkout_baseline"] = {
+                "checklist": _current_checklist(),
+                "notes": _current_notes(),
+            }
 
     for request_id, request in list(STATE["pending"].items()):
         record = bridge.get(request_id)
