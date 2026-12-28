@@ -1,13 +1,15 @@
 # Changelog
 
-## Fossa 2.5 (in dev)
+## Fossa 2.5
 ### Features
 - [x] Help menu
 - [x] Read-only Outstanding Approvals view for approvals awaiting another reviewer
 - [x] Project-specific character rig checklists with a project filter and two-approval gating, editable SSOT checklists, and requester withdrawal of pending checklist changes (https://github.com/joseph-hansen-mbible/librarian/issues/42)
-- [x] Outstanding Approvals Button #46
+- [x] Outstanding Approvals Button (https://github.com/joseph-hansen-mbible/librarian/issues/46)
+
 ### Bug Fixes
 - [x] Recognize tracked Blender files opened through filesystem path aliases
+
 ### UI Improvements
 #### General
 - [x] Files with notes have icon (choosable)
