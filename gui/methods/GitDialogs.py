@@ -986,7 +986,10 @@ class GitDialogMethods:
         text.insert("end", "\n", ("gap",))
 
     def _show_approval_log(self):
+        from gui.methods.Appearance import PALETTES
+
         entries = GitDialogMethods.approval_log_entries(self._state)
+        colors = PALETTES[getattr(self, "_appearance_theme", "dark")]
 
         popup = tk.Toplevel(self.main_window)
         popup.title("Approval Log")
@@ -1014,13 +1017,14 @@ class GitDialogMethods:
             scroll_frame,
             wrap="word",
             font=self.status_font,
-            background="#232629",
-            foreground="#eff0f1",
+            background=colors["log"],
+            foreground=colors["foreground"],
             borderwidth=0,
             highlightthickness=0,
             padx=8,
             pady=8,
         )
+        text._fossa_approval_log = True
         scrollbar = ttk.Scrollbar(scroll_frame, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -1030,17 +1034,17 @@ class GitDialogMethods:
         popup.title_font.configure(weight="bold")
         text.tag_configure(
             "card",
-            background="#3b4045",
+            background=colors["card"],
             lmargin1=12,
             lmargin2=12,
-            lmargincolor="#3b4045",
+            lmargincolor=colors["card"],
             rmargin=12,
-            rmargincolor="#3b4045",
+            rmargincolor=colors["card"],
             spacing1=2,
             spacing3=2,
         )
         text.tag_configure("card_title", font=popup.title_font)
-        text.tag_configure("card_top", spacing1=10, foreground="#3daee9")
+        text.tag_configure("card_top", spacing1=10, foreground=colors["accent"])
         text.tag_configure("card_bottom", spacing3=10)
         text.tag_configure("gap", spacing1=2)
         # Later tags win, so the card edges must outrank the shared card style.

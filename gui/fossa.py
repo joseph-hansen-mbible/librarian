@@ -47,6 +47,9 @@ class FossaApp(
         tk.Tk.__init__(self)
         References.__init__(self)
         self.main_window = self
+        self.theme_var = tk.StringVar(
+            self, value=self._read_preferences().get("theme", "dark")
+        )
         self.show_checklist_percentages_var = tk.BooleanVar(self, value=False)
         self.check_pending_approval_time_var = tk.StringVar(
             self,

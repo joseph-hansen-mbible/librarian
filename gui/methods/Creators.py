@@ -7,6 +7,9 @@ import webbrowser
 from methods.Filters import Filters
 from methods.Populators import Populators
 from objects.Project import Project, Status
+from gui.methods.Appearance import (
+    PALETTES, change_theme, configure_file_tree_tags, configure_recent_tree_tags,
+)
 
 
 class CreatorsMaintab:
@@ -14,6 +17,13 @@ class CreatorsMaintab:
     def create_git_menu(ref):
         menu_bar = tk.Menu(ref, tearoff=False)
         appearance_menu = tk.Menu(menu_bar, tearoff=False)
+        theme_menu = tk.Menu(appearance_menu, tearoff=False)
+        for label, value in (("Light", "light"), ("Dark", "dark")):
+            theme_menu.add_radiobutton(
+                label=label, variable=ref.theme_var, value=value,
+                command=lambda: change_theme(ref),
+            )
+        appearance_menu.add_cascade(label="Theme", menu=theme_menu)
         appearance_menu.add_command(
             label="Increase Font Size",
             command=ref.increase_font_size,
@@ -472,7 +482,6 @@ class CreatorsMaintab:
             state="disabled",
             exportselection=False,
             takefocus=False,
-            bg="#2B2D32",
             selectborderwidth=0,
         )
         notes_scrollbar = ttk.Scrollbar(
@@ -557,7 +566,6 @@ class CreatorsMaintab:
             state="disabled",
             exportselection=False,
             takefocus=False,
-            bg="#2B2D32",
         )
         notes_scrollbar = ttk.Scrollbar(
             notes_frame,
@@ -647,26 +655,7 @@ class CreatorsMaintab:
         )
 
         treeview.config(style="AllFiles.Treeview")
-        treeview.tag_configure(
-            "ssot",
-            background="#1f4d2e",
-            foreground="#ffffff",
-        )
-        treeview.tag_configure(
-            "checklist_complete",
-            background="#f2d675",
-            foreground="#111111",
-        )
-        treeview.tag_configure(
-            "version_group_even",
-            background="#2b2d32",
-            foreground="#eff0f1",
-        )
-        treeview.tag_configure(
-            "version_group_odd",
-            background="#35383d",
-            foreground="#eff0f1",
-        )
+        configure_file_tree_tags(treeview, PALETTES[ref._appearance_theme])
 
         treeview.column("Project", width=80, stretch=False)
         treeview.column("Type", width=120, stretch=False)
@@ -714,9 +703,9 @@ class CreatorsMaintab:
         scroll_frame.pack(fill="both", expand=True, pady=5)
         canvas = tk.Canvas(
             scroll_frame,
-            background="#2b2d32",
             highlightthickness=0,
         )
+        canvas._fossa_current_files = True
         scrollbar = ttk.Scrollbar(
             scroll_frame,
             orient=tk.VERTICAL,
@@ -770,11 +759,7 @@ class CreatorsMaintab:
             height=8,
             style="RecentFiles.Treeview",
         )
-        treeview.tag_configure(
-            "own_recent_file",
-            background="#082f4f",
-            foreground="#ffffff",
-        )
+        configure_recent_tree_tags(treeview, PALETTES[ref._appearance_theme])
         treeview.column("Date", width=160, stretch=False)
         treeview.column("Artist", width=150, stretch=False)
         treeview.column("File", width=200, stretch=True)

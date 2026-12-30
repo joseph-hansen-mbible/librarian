@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 from weakref import ref
 
+from gui.methods.Appearance import PALETTES
+
 class Filters:    
     @staticmethod
     def checklist_tooltip_text(metadata):
@@ -84,7 +86,8 @@ class Filters:
         ref._checklist_tooltip_after_id = None
         tooltip = tk.Toplevel(treeview)
         tooltip.wm_overrideredirect(True)
-        tk.Label(
+        colors = PALETTES[getattr(ref, "_appearance_theme", "dark")]
+        label = tk.Label(
             tooltip,
             text=text,
             justify="left",
@@ -92,11 +95,13 @@ class Filters:
             wraplength=420,
             padx=8,
             pady=6,
-            background="#25292d",
-            foreground="#eff0f1",
+            background=colors["field"],
+            foreground=colors["foreground"],
             relief="solid",
             borderwidth=1,
-        ).pack()
+        )
+        label._fossa_checklist_tooltip = True
+        label.pack()
         tooltip.wm_geometry(f"+{x}+{y}")
         ref._checklist_tooltip_window = tooltip
 

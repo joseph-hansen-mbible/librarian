@@ -3,6 +3,7 @@
 ## Fossa 2.5.1 (in dev)
 
 ### Features
+- [x] Add a persistent Light / Dark theme selector under Appearance
 - [x] Format Approval Log to be readable
 - [x] UI speedups:
   - File rows rebuild about 75% faster (22 ms to 5 ms in testing) and no longer re-check the network drive on every refresh

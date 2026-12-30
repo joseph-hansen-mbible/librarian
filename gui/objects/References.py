@@ -456,20 +456,14 @@ class References:
         )
         ref._update_file_treeview_row_heights()
         ref.gray_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
-        style.configure("Gray.TLabel", font=ref.gray_font, foreground="#b7b7b7")
-        style.configure("CurrentFiles.TFrame", background="#2b2d32")
-        style.configure("CurrentFiles.TLabel", background="#2b2d32")
+        style.configure("Gray.TLabel", font=ref.gray_font)
         style.configure(
             "CurrentFilesValue.TLabel",
             font=ref.gray_font,
-            foreground="#b7b7b7",
-            background="#2b2d32",
         )
         style.configure(
             "CurrentFilesOwnCheckout.TLabel",
             font=ref.gray_font,
-            foreground="#ffffff",
-            background="#082f4f",
         )
         ref.label_font = tkFont.Font(family=ref.selected_font, size=11, weight="normal")
         ref.status_font = tkFont.Font(

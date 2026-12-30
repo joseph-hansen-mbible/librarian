@@ -15,15 +15,11 @@ from gui.objects.BlenderFile import (
     normalize_checklist_definitions,
 )
 from gui.objects.Project import Project, Status
+from gui.methods.Appearance import PALETTES
 from methods.Filters import Filters
 
 
 class Populators:
-    STATUS_SUCCESS_BACKGROUND = "#24482a"
-    STATUS_ERROR_BACKGROUND = "#6d2929"
-    APPROVE_BACKGROUND = "#24482a"
-    REJECT_BACKGROUND = "#6d2929"
-
     ACTIONS = (
         "Work on a character model",
         "Work on a character rig",
@@ -356,16 +352,11 @@ class Populators:
 
     @staticmethod
     def update_git_status_bar(ref):
+        colors = PALETTES[getattr(ref, "_appearance_theme", "dark")]
         ref.database_connected = ref.repository is not None
         github_status = (
             "Connected" if ref.database_connected else ref.git_status_var.get()
         )
-        github_background = (
-            Populators.STATUS_SUCCESS_BACKGROUND
-            if ref.database_connected
-            else Populators.STATUS_ERROR_BACKGROUND
-        )
-
         network_folder = ref.network_base_path_variable.get().strip()
         if not network_folder:
             network_status = "Not configured"
@@ -382,12 +373,6 @@ class Populators:
                 network_status = "Not writable"
                 network_ready = False
         ref.network_drive_ready = network_ready
-        network_background = (
-            Populators.STATUS_SUCCESS_BACKGROUND
-            if network_ready
-            else Populators.STATUS_ERROR_BACKGROUND
-        )
-
         blender_path = ref.blender_file_path_variable.get().strip()
         ref.blender_ready = bool(blender_path and Path(blender_path).exists())
         blender_status = (
@@ -395,30 +380,27 @@ class Populators:
             if ref.blender_ready
             else "Not configured" if not blender_path else "Unavailable"
         )
-        blender_background = (
-            Populators.STATUS_SUCCESS_BACKGROUND
-            if ref.blender_ready
-            else Populators.STATUS_ERROR_BACKGROUND
-        )
-
         statuses = (
             (
                 "status_bar_github_connection",
                 f"GitHub Status: {github_status}",
-                github_background,
+                ref.database_connected,
             ),
             (
                 "status_bar_network_drive_connection",
                 f"Network Drive Status: {network_status}",
-                network_background,
+                network_ready,
             ),
             (
                 "status_bar_blender_connection",
                 f"Blender Executable Status: {blender_status}",
-                blender_background,
+                ref.blender_ready,
             ),
         )
-        for column, (attribute, text, background) in enumerate(statuses):
+        for column, (attribute, text, ready) in enumerate(statuses):
+            status = "success" if ready else "error"
+            background = colors[f"{status}_background"]
+            foreground = colors[f"{status}_foreground"]
             label = getattr(ref, attribute, None)
             if label is None:
                 label = ttk.Label(
@@ -427,7 +409,7 @@ class Populators:
                     font=ref.status_font,
                     anchor="center",
                     background=background,
-                    foreground="#ffffff",
+                    foreground=foreground,
                 )
                 setattr(ref, attribute, label)
                 ref.statusbar.columnconfigure(column, weight=1, uniform="status")
@@ -436,7 +418,7 @@ class Populators:
                 label.configure(
                     text=text,
                     background=background,
-                    foreground="#ffffff",
+                    foreground=foreground,
                 )
 
     @staticmethod
@@ -953,25 +935,22 @@ class Populators:
 
     @staticmethod
     def update_status_bar(ref):
+        colors = PALETTES[getattr(ref, "_appearance_theme", "dark")]
         database_text = (
             "Database connected" if ref.database_connected else "Connection failure"
         )
-        database_background = (
-            Populators.STATUS_SUCCESS_BACKGROUND
-            if ref.database_connected
-            else Populators.STATUS_ERROR_BACKGROUND
-        )
+        database_status = "success" if ref.database_connected else "error"
+        database_background = colors[f"{database_status}_background"]
+        database_foreground = colors[f"{database_status}_foreground"]
 
         blender_text = (
             "Fruitbat ready"
             if ref.blender_ready
             else "Set the path to Fruitbat executable in settings"
         )
-        blender_background = (
-            Populators.STATUS_SUCCESS_BACKGROUND
-            if ref.blender_ready
-            else Populators.STATUS_ERROR_BACKGROUND
-        )
+        blender_status = "success" if ref.blender_ready else "error"
+        blender_background = colors[f"{blender_status}_background"]
+        blender_foreground = colors[f"{blender_status}_foreground"]
 
         if not hasattr(ref, "status_bar_database_connection"):
             ref.status_bar_database_connection = ttk.Label(
@@ -980,7 +959,7 @@ class Populators:
                 font=ref.status_font,
                 anchor="center",
                 background=database_background,
-                foreground="#ffffff",
+                foreground=database_foreground,
             )
 
             ref.status_bar_database_connection.pack(
@@ -991,7 +970,7 @@ class Populators:
             ref.status_bar_database_connection.configure(
                 text=database_text,
                 background=database_background,
-                foreground="#ffffff",
+                foreground=database_foreground,
             )
 
         if not hasattr(ref, "status_bar_blender_connection"):
@@ -1001,7 +980,7 @@ class Populators:
                 font=ref.status_font,
                 anchor="center",
                 background=blender_background,
-                foreground="#ffffff",
+                foreground=blender_foreground,
             )
             ref.status_bar_blender_connection.pack(
                 side="left", fill="x", expand=True, padx="2"
@@ -1010,5 +989,5 @@ class Populators:
             ref.status_bar_blender_connection.configure(
                 text=blender_text,
                 background=blender_background,
-                foreground="#ffffff",
+                foreground=blender_foreground,
             )

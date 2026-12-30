@@ -1,33 +1,13 @@
-from tkinter import ttk
-
+from gui.methods.Appearance import apply_theme
 from gui.methods.Creators import CreatorsMaintab as Creators
 from gui.methods.CreatorsChecklists import CreatorsChecklists
 from gui.methods.CreatorsProjects import CreatorsProjects
 from gui.methods.CreatorsSettings import CreatorsSettings
 from gui.methods.Populators import Populators
-from gui.resource_paths import gui_resource
 
 
 def build_git_interface(ref):
-    style = ttk.Style(ref)
-    theme_script = gui_resource("themes", "tkbreezedark", "breeze-dark.tcl")
-    ref.tk.call("source", str(theme_script))
-    style.theme_use("breeze-dark")
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", "#25292d"), ("active", "#3b4045")],
-        foreground=[("selected", "#eff0f1")],
-    )
-    style.configure(
-        "Approve.TButton",
-        background=Populators.APPROVE_BACKGROUND,
-        foreground="#ffffff",
-    )
-    style.configure(
-        "Reject.TButton",
-        background=Populators.REJECT_BACKGROUND,
-        foreground="#ffffff",
-    )
+    apply_theme(ref, ref.theme_var.get())
     ref.setup_fonts()
     ref.main_toolbar_frame = Creators.create_main_toolbar(ref)
     ref.statusbar = Creators.create_main_statusbar(ref)
@@ -116,6 +96,7 @@ def build_git_interface(ref):
     Populators.initialize_command_bar(ref)
 
     ref.command_execute_button.configure(command=ref._execute_command)
+    apply_theme(ref, ref.theme_var.get())
     
     if ref.selected_who is None:
         CreatorsSettings.create_settings_who_frame(ref)
