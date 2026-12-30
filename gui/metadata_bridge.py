@@ -135,6 +135,16 @@ class GitMetadataBridgeProcessor:
                 increment=payload.get("increment"),
             )
             return {"checked_in": True}
+        if action == "release_increment_checkout":
+            self.repository.transact_release_increment_checkout(
+                operation_id,
+                self._required_text(payload, "artist"),
+                self._required_text(payload, "source_filepath"),
+                self._required_text(payload, "target_filepath"),
+                checklist=payload.get("checklist"),
+                notes=payload.get("notes"),
+            )
+            return {"checked_in": True}
         if action == "increment":
             self.repository.transact_increment(
                 operation_id,

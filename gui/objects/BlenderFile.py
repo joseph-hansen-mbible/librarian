@@ -1,5 +1,6 @@
 from copy import deepcopy
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -235,6 +236,10 @@ def checklist_for_action(
     project_id=None,
 ):
     definitions = normalize_checklist_definitions(definitions)
+    return _checklist_from_normalized(action, character, definitions, project_id)
+
+
+def _checklist_from_normalized(action, character, definitions, project_id):
     checklist = dict(definitions["ssot"][action])
     if action == BlenderFileActions.CHARACTER_RIG.value and character:
         key = character_checklist_key(character)
@@ -265,6 +270,16 @@ def project_codes(project):
     }
 
 
+@lru_cache(maxsize=None)
+def _resolved_path(path):
+    """Like Path.resolve(), but only checks each folder on the network drive once."""
+    path = Path(path).expanduser()
+    if path.parent == path or path.name == "..":
+        return path.resolve()
+    candidate = _resolved_path(str(path.parent)) / path.name
+    return candidate.resolve() if candidate.is_symlink() else candidate
+
+
 def project_id_for_filepath(filepath, projects, metadata=None):
     if isinstance(metadata, dict):
         project_id = metadata.get("project_id")
@@ -272,7 +287,7 @@ def project_id_for_filepath(filepath, projects, metadata=None):
             return project_id
     if not isinstance(projects, dict):
         return None
-    filepath = Path(filepath).expanduser().resolve()
+    filepath = _resolved_path(str(filepath))
     directory_matches = []
     for project_id, project in projects.items():
         if not isinstance(project_id, str) or not isinstance(project, dict):
@@ -280,7 +295,7 @@ def project_id_for_filepath(filepath, projects, metadata=None):
         directory = project.get("directory_path")
         if not isinstance(directory, str) or not directory.strip():
             continue
-        project_path = Path(directory).expanduser().resolve()
+        project_path = _resolved_path(directory)
         if filepath.is_relative_to(project_path):
             directory_matches.append((len(project_path.parts), project_id))
     if directory_matches:
@@ -361,8 +376,14 @@ FILENAME_ACTIONS = {
 
 
 def infer_file_metadata(
-    filepath, checklists=None, project_id=None, projects=None, file_metadata=None
+    filepath,
+    checklists=None,
+    project_id=None,
+    projects=None,
+    file_metadata=None,
+    checklists_normalized=False,
 ):
+    """Pass checklists_normalized when reusing one normalized set for many files."""
     parts = Path(filepath).stem.split("_")
     if len(parts) < 4 or not parts[0]:
         return {}
@@ -393,22 +414,21 @@ def infer_file_metadata(
     metadata.update(zip(detail_fields, details))
     if project_id is None:
         project_id = project_id_for_filepath(filepath, projects, file_metadata)
+    if not checklists_normalized:
+        checklists = normalize_checklist_definitions(checklists)
     if (
         action == BlenderFileActions.CHARACTER_RIG.value
         and project_id is None
         and projects
-        and normalize_checklist_definitions(checklists)["specific_character"]
+        and checklists["specific_character"]
     ):
         raise ProjectResolutionError(
             f"Could not identify the project for character rig {filepath}"
         )
     if project_id is not None:
         metadata["project_id"] = project_id
-    metadata["checklist"] = checklist_for_action(
-        action,
-        metadata.get("character"),
-        checklists,
-        project_id=project_id,
+    metadata["checklist"] = _checklist_from_normalized(
+        action, metadata.get("character"), checklists, project_id
     )
     return metadata
 

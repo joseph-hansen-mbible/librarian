@@ -1,9 +1,11 @@
 """Git metadata connection, settings, and refresh timer methods."""
 
+from concurrent.futures import Future
 import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 from tkinter import messagebox
 from db.git_metadata_prototype import GitMetadataError, GitMetadataRepository
 from fossa_blender.local_bridge import LocalMetadataBridge
@@ -146,8 +148,33 @@ class GitConnectionMethods:
         self._bridge_timer = self.after(250, self._poll_bridge)
 
     def _schedule_refresh(self):
-        if self.repository is not None:
-            self.refresh_git_state(show_errors=False)
+        repository = self.repository
+        if repository is None:
+            self._refresh_timer = self.after(5000, self._schedule_refresh)
+            return
+        # git fetch takes most of a second, so only the UI update runs on this thread.
+        pending = Future()
+
+        def read():
+            try:
+                pending.set_result(repository.read())
+            except Exception as error:
+                pending.set_exception(error)
+
+        threading.Thread(target=read, daemon=True).start()
+        self._refresh_timer = self.after(
+            50, self._finish_refresh, pending, repository, self._state
+        )
+
+    def _finish_refresh(self, pending, repository, state_at_start):
+        if not pending.done():
+            self._refresh_timer = self.after(
+                50, self._finish_refresh, pending, repository, state_at_start
+            )
+            return
+        # A refresh made while we were fetching is newer than this result.
+        if self.repository is repository and self._state is state_at_start:
+            self.refresh_git_state(show_errors=False, read=pending.result)
         self._refresh_timer = self.after(5000, self._schedule_refresh)
 
     def _update_status_bar(self):

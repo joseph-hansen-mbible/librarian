@@ -12,6 +12,7 @@ from gui.objects.BlenderFile import (
     BlenderFileActions,
     ProjectResolutionError,
     infer_file_metadata,
+    normalize_checklist_definitions,
 )
 from gui.objects.Project import Project, Status
 from methods.Filters import Filters
@@ -164,6 +165,7 @@ class Populators:
                     else "version_group_odd"
                 )
         project_records = state.get("projects", {})
+        checklist_definitions = normalize_checklist_definitions(checklist_definitions)
         all_rows = []
         recent_rows = []
         for filepath in sorted_paths:
@@ -176,6 +178,7 @@ class Populators:
                     checklist_definitions,
                     projects=project_records,
                     file_metadata=metadata,
+                    checklists_normalized=True,
                 )
             except ProjectResolutionError as error:
                 inferred_metadata = {}

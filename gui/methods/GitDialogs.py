@@ -3,6 +3,8 @@
 import subprocess
 import sys
 import tkinter as tk
+from datetime import datetime
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 from uuid import uuid4
 
@@ -11,7 +13,11 @@ from fossa_blender.local_bridge import fossa_app_data_path
 from gui.methods.CreatorsChecklists import CreatorsChecklists
 from gui.methods.CreatorsProjectApprovals import CreatorsProjectApprovals
 from gui.methods.GitConfig import GUI_ROOT, PROJECT_ROOT
-from gui.objects.BlenderFile import normalize_checklist_definitions
+from gui.objects.BlenderFile import (
+    ProjectResolutionError,
+    normalize_checklist_definitions,
+    reconcile_file_checklist,
+)
 
 
 class GitDialogMethods:
@@ -91,14 +97,20 @@ class GitDialogMethods:
                     continue
                 unlock_approvals = metadata.get("ssot_unlock_approval_names", [])
                 if (
-                    outstanding
-                    and str(metadata.get("status", "")).casefold() == "ssot"
+                    str(metadata.get("status", "")).casefold() == "ssot"
                     and isinstance(unlock_approvals, list)
                 ):
                     unlock_approvals = [
                         name for name in unlock_approvals if isinstance(name, str)
                     ]
-                    if artist in unlock_approvals and len(unlock_approvals) < 2:
+                    ready = len(unlock_approvals) >= 2
+                    eligible = (
+                        artist in unlock_approvals and not ready
+                        if outstanding
+                        else bool(unlock_approvals)
+                        and (ready or artist not in unlock_approvals)
+                    )
+                    if eligible:
                         items.append(
                             {
                                 "type": "unlock",
@@ -107,6 +119,7 @@ class GitDialogMethods:
                                 "approvals": unlock_approvals,
                                 "rejections": [],
                                 "required_approvals": 2,
+                                "ready": ready,
                             }
                         )
                 if not metadata.get("ssot_promotion_requested"):
@@ -132,16 +145,31 @@ class GitDialogMethods:
                 checklist = metadata.get("checklist", {})
                 if not isinstance(checklist, dict):
                     checklist = {}
+                checklist_error = None
+                if str(metadata.get("status", "")).casefold() != "ssot":
+                    try:
+                        reconciled = reconcile_file_checklist(
+                            filepath, metadata, state.get("checklists"), projects
+                        )
+                    except ProjectResolutionError as error:
+                        checklist_error = str(error)
+                    else:
+                        if reconciled is not None:
+                            checklist = reconciled
                 items.append(
                     {
                         "type": "ssot",
                         "filepath": filepath,
                         "requester": str(requester),
                         "action": str(metadata.get("action", "")),
-                        "checklist_complete": sum(
-                            value is True for value in checklist.values()
+                        "checklist_complete": (
+                            sum(value is True for value in checklist.values())
+                            if checklist_error is None else None
                         ),
-                        "checklist_total": len(checklist),
+                        "checklist_total": (
+                            len(checklist) if checklist_error is None else None
+                        ),
+                        "checklist_error": checklist_error,
                         "checkout_owners": GitDialogMethods.file_checkout_owners(
                             state,
                             filepath,
@@ -435,9 +463,14 @@ class GitDialogMethods:
             ttk.Label(
                 card,
                 text=(
-                    "Checklist: "
-                    f"{item['checklist_complete']}/{item['checklist_total']} complete"
+                    f"Checklist unavailable: {item['checklist_error']}"
+                    if item.get("checklist_error")
+                    else (
+                        "Checklist: "
+                        f"{item['checklist_complete']}/{item['checklist_total']} complete"
+                    )
                 ),
+                wraplength=700,
             ).pack(anchor="w")
         approvals = item["approvals"]
         rejections = item["rejections"]
@@ -481,6 +514,21 @@ class GitDialogMethods:
 
         buttons = ttk.Frame(card)
         buttons.pack(fill="x", pady=(4, 0))
+        if item["type"] == "unlock":
+            ttk.Label(
+                card,
+                text="Unlocking requires free space for a temporary recovery copy.",
+                wraplength=700,
+            ).pack(anchor="w")
+            ttk.Button(
+                buttons,
+                text="Finish Unlock" if item["ready"] else "Approve Unlock",
+                style="Approve.TButton",
+                command=lambda: self._decide_pending_approval(
+                    item, True, popup, status, refresh_cards
+                ),
+            ).pack(side="right")
+            return
         if item["type"] == "ssot":
             files = self._state.get("files", {})
             file_metadata = (
@@ -528,6 +576,11 @@ class GitDialogMethods:
         status,
         refresh_cards,
     ):
+        if item["type"] == "unlock":
+            if self._approve_ssot_unlock(item["filepath"], popup):
+                status.configure(text="SSOT unlock decision recorded.")
+            refresh_cards()
+            return
         try:
             if item["type"] == "project":
                 if approved:
@@ -710,71 +763,296 @@ class GitDialogMethods:
         ).pack(side="right")
         return popup
 
-    def _show_approval_log(self):
-        lines = []
-        projects = self._state.get("projects", {})
+    @staticmethod
+    def approval_log_entries(state):
+        entries = []
+        if not isinstance(state, dict):
+            return entries
+
+        projects = state.get("projects", {})
         if isinstance(projects, dict):
             for project_id, project in projects.items():
                 if not isinstance(project, dict):
                     continue
-                lines.append(str(project.get("name", project_id)))
                 changes = project.get("change_history", [])
+                if not isinstance(changes, list):
+                    changes = []
                 pending = project.get("pending_change")
                 if isinstance(pending, dict) and pending.get("status") == "pending":
                     changes = [*changes, pending]
                 for change in changes:
-                    if isinstance(change, dict):
-                        lines.append(
-                            f"  {change.get('status', 'unknown')} request "
-                            f"{change.get('request_id', 'unknown')} by "
-                            f"{change.get('requester', 'unknown')}; "
-                            f"requested {change.get('requested_at', 'unknown')}; "
-                            f"decided {change.get('decided_at', 'pending')}"
-                        )
-                        approvals = change.get("approvals", [])
-                        rejections = change.get("rejections", [])
-                        lines.append(
-                            f"    Approvals: {', '.join(approvals) or 'none'}; "
-                            f"rejections: {', '.join(rejections) or 'none'}"
-                        )
-                        proposal = change.get("proposed_structure")
-                        if isinstance(proposal, dict):
-                            lines.append(f"    Proposal: {proposal}")
-        files = self._state.get("files", {})
+                    if not isinstance(change, dict):
+                        continue
+                    entries.append(
+                        {
+                            "kind": "Project change",
+                            "title": str(project.get("name", project_id)),
+                            "status": str(change.get("status", "unknown")),
+                            "requester": str(change.get("requester", "Unknown")),
+                            "requested_at": change.get("requested_at", ""),
+                            "decided_at": change.get("decided_at", ""),
+                            "approvals": GitDialogMethods._approval_names(
+                                change.get("approvals")
+                            ),
+                            "rejections": GitDialogMethods._approval_names(
+                                change.get("rejections")
+                            ),
+                            "details": [
+                                f"Request ID: {change.get('request_id', 'Unknown')}",
+                            ],
+                        }
+                    )
+
+        checklist_history = state.get("checklist_change_history", [])
+        if not isinstance(checklist_history, list):
+            checklist_history = []
+        checklist_pending = state.get("pending_checklist_change")
+        if isinstance(checklist_pending, dict) and checklist_pending.get("status") == "pending":
+            checklist_history = [*checklist_history, checklist_pending]
+        for change in checklist_history:
+            if not isinstance(change, dict):
+                continue
+            entries.append(
+                {
+                    "kind": "Checklist change",
+                    "title": "Shared checklists",
+                    "status": str(change.get("status", "unknown")),
+                    "requester": str(change.get("requester", "Unknown")),
+                    "requested_at": change.get("requested_at", ""),
+                    "decided_at": change.get("decided_at", ""),
+                    "approvals": GitDialogMethods._approval_names(
+                        change.get("approvals")
+                    ),
+                    "rejections": GitDialogMethods._approval_names(
+                        change.get("rejections")
+                    ),
+                    "details": [
+                        f"Request ID: {change.get('request_id', 'Unknown')}",
+                    ],
+                }
+            )
+
+        files = state.get("files", {})
         if isinstance(files, dict):
+            promotion_positions = {}
             for filepath, metadata in files.items():
                 if not isinstance(metadata, dict):
                     continue
-                history = metadata.get("ssot_promotion_history", [])
-                if not isinstance(history, list):
-                    continue
-                for request in history:
+                promotion_history = metadata.get("ssot_promotion_history", [])
+                if not isinstance(promotion_history, list):
+                    promotion_history = []
+                for request in promotion_history:
                     if not isinstance(request, dict):
                         continue
-                    approvals = request.get("approvals", [])
-                    rejections = request.get("rejections", [])
-                    if not isinstance(approvals, list):
-                        approvals = []
-                    if not isinstance(rejections, list):
-                        rejections = []
-                    approvals = [name for name in approvals if isinstance(name, str)]
-                    rejections = [name for name in rejections if isinstance(name, str)]
-                    lines.append(
-                        f"SSOT {request.get('status', 'unknown')}: {filepath}; "
-                        f"requester {request.get('requester', 'unknown')}; "
-                        f"requested {request.get('requested_at', 'unknown')}; "
-                        f"approved by {', '.join(approvals) or 'none'}; "
-                        f"rejected by {', '.join(rejections) or 'none'}"
+                    decided_at = (
+                        request.get("completed_at")
+                        or request.get("approved_at")
+                        or request.get("rejected_at")
+                        or request.get("invalidated_at")
+                        or ""
                     )
-                    if request.get("target_filepath"):
-                        lines.append(
-                            f"  Target: {request['target_filepath']}; "
-                            f"completed {request.get('completed_at', 'pending')}"
+                    target = request.get("target_filepath")
+                    details = []
+                    if target:
+                        details.append(f"Target: {target}")
+                    entry = {
+                        "kind": "SSOT promotion",
+                        "title": str(filepath),
+                        "status": str(request.get("status", "unknown")),
+                        "requester": str(request.get("requester", "Unknown")),
+                        "requested_at": request.get("requested_at", ""),
+                        "decided_at": decided_at,
+                        "approvals": GitDialogMethods._approval_names(
+                            request.get("approvals")
+                        ),
+                        "rejections": GitDialogMethods._approval_names(
+                            request.get("rejections")
+                        ),
+                        "details": details,
+                    }
+                    # The SSOT copy inherits its source's history; list each
+                    # request once, under the source file.
+                    request_id = str(request.get("request_id") or "")
+                    position = promotion_positions.get(request_id)
+                    if position is None:
+                        if request_id:
+                            promotion_positions[request_id] = len(entries)
+                        entries.append(entry)
+                    elif filepath != target:
+                        entries[position] = entry
+
+                for log_key, kind, decision in (
+                    ("unlock_approval_log", "SSOT unlock", "approved"),
+                    ("unlock_rejection_log", "SSOT unlock", "rejected"),
+                    ("ssot_unlock_approval_log", "SSOT unlock", "approved"),
+                    ("ssot_unlock_rejection_log", "SSOT unlock", "rejected"),
+                    ("ssot_promotion_approval_log", "SSOT promotion", "approved"),
+                    ("ssot_promotion_rejection_log", "SSOT promotion", "rejected"),
+                ):
+                    if (
+                        kind == "SSOT promotion"
+                        and promotion_history
+                    ):
+                        continue
+                    log = metadata.get(log_key, [])
+                    if not isinstance(log, list):
+                        continue
+                    for event in log:
+                        if not isinstance(event, dict):
+                            continue
+                        timestamp = event.get("timestamp", "")
+                        entries.append(
+                            {
+                                "kind": kind,
+                                "title": str(filepath),
+                                "status": decision,
+                                "requester": None,
+                                "requested_at": "",
+                                "decided_at": timestamp,
+                                "approvals": (
+                                    [str(event["reviewer"])]
+                                    if decision == "approved"
+                                    and isinstance(event.get("reviewer"), str)
+                                    else []
+                                ),
+                                "rejections": (
+                                    [str(event["reviewer"])]
+                                    if decision == "rejected"
+                                    and isinstance(event.get("reviewer"), str)
+                                    else []
+                                ),
+                                "details": [],
+                            }
                         )
-        return self._show_text_popup(
-            "Approval Log",
-            "\n".join(lines) if lines else "No approval activity logged.",
+
+        entries.sort(
+            key=GitDialogMethods._approval_log_sort_key,
+            reverse=True,
         )
+        return entries
+
+    @staticmethod
+    def _approval_names(value):
+        if not isinstance(value, list):
+            return []
+        return [name for name in value if isinstance(name, str)]
+
+    @staticmethod
+    def _approval_log_sort_key(entry):
+        timestamp = entry.get("decided_at") or entry.get("requested_at") or ""
+        if isinstance(timestamp, str):
+            try:
+                parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                return parsed.timestamp()
+            except (TypeError, ValueError, OverflowError):
+                return 0
+        return 0
+
+    @staticmethod
+    def _format_approval_timestamp(timestamp):
+        try:
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            return parsed.astimezone().strftime("%b %d, %Y at %I:%M %p")
+        except (AttributeError, ValueError, OverflowError):
+            return str(timestamp)
+
+    @staticmethod
+    def _insert_approval_log_card(text, entry):
+        lines = []
+        if entry["requester"] is not None:
+            lines.append(f"Requested by: {entry['requester']}")
+        if entry["requested_at"]:
+            requested = GitDialogMethods._format_approval_timestamp(
+                entry["requested_at"]
+            )
+            lines.append(f"Requested: {requested}")
+        if entry["decided_at"]:
+            decided = GitDialogMethods._format_approval_timestamp(entry["decided_at"])
+            lines.append(f"Decided: {decided}")
+        elif entry["status"] == "pending":
+            lines.append("Decided: pending")
+        lines.append(f"Approvals: {', '.join(entry['approvals']) or 'none'}")
+        lines.append(f"Rejections: {', '.join(entry['rejections']) or 'none'}")
+        lines.extend(entry["details"])
+
+        text.insert(
+            "end",
+            f"{entry['kind']} - {entry['status']}\n",
+            ("card", "card_top"),
+        )
+        text.insert("end", f"{entry['title']}\n", ("card", "card_title"))
+        text.insert("end", "\n".join(lines[:-1]) + "\n", ("card",))
+        text.insert("end", f"{lines[-1]}\n", ("card", "card_bottom"))
+        text.insert("end", "\n", ("gap",))
+
+    def _show_approval_log(self):
+        entries = GitDialogMethods.approval_log_entries(self._state)
+
+        popup = tk.Toplevel(self.main_window)
+        popup.title("Approval Log")
+        popup.geometry("760x620")
+        popup.minsize(560, 400)
+        popup.transient(self.main_window)
+        body = ttk.Frame(popup, padding=10)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(
+            body,
+            text="All approval activity, newest first.",
+            wraplength=720,
+            justify="left",
+        ).pack(fill="x", pady=(0, 8))
+
+        footer = ttk.Frame(body)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(footer, text="Close", command=popup.destroy).pack(side="right")
+
+        # Cards are tagged text blocks: a widget per field froze the UI.
+        scroll_frame = ttk.Frame(body)
+        scroll_frame.pack(fill="both", expand=True)
+        text = tk.Text(
+            scroll_frame,
+            wrap="word",
+            font=self.status_font,
+            background="#232629",
+            foreground="#eff0f1",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=8,
+            pady=8,
+        )
+        scrollbar = ttk.Scrollbar(scroll_frame, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+
+        popup.title_font = tkfont.nametofont("TkDefaultFont").copy()
+        popup.title_font.configure(weight="bold")
+        text.tag_configure(
+            "card",
+            background="#3b4045",
+            lmargin1=12,
+            lmargin2=12,
+            lmargincolor="#3b4045",
+            rmargin=12,
+            rmargincolor="#3b4045",
+            spacing1=2,
+            spacing3=2,
+        )
+        text.tag_configure("card_title", font=popup.title_font)
+        text.tag_configure("card_top", spacing1=10, foreground="#3daee9")
+        text.tag_configure("card_bottom", spacing3=10)
+        text.tag_configure("gap", spacing1=2)
+        # Later tags win, so the card edges must outrank the shared card style.
+        text.tag_raise("card_top")
+        text.tag_raise("card_bottom")
+
+        if not entries:
+            text.insert("end", "No approval activity logged.")
+        for entry in entries:
+            GitDialogMethods._insert_approval_log_card(text, entry)
+        text.configure(state="disabled")
+        return popup
 
     def _show_storage_diagnostic(self):
         bridge_path = (

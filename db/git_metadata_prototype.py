@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from threading import RLock
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from db.project_structure import ProjectStructure
 from gui.objects.BlenderFile import (
@@ -1000,6 +1001,68 @@ class GitMetadataRepository:
 
         return self.transact(operation_id, checkin)
 
+    def transact_release_increment_checkout(
+        self,
+        operation_id,
+        artist,
+        source_filepath,
+        target_filepath,
+        *,
+        checklist=None,
+        notes=None,
+    ):
+        artist = str(artist).strip()
+        source_filepath = str(source_filepath).strip()
+        target_filepath = str(target_filepath).strip()
+        if not artist or not source_filepath or not target_filepath:
+            raise ValueError("Artist and both filepaths must not be empty")
+        if source_filepath == target_filepath:
+            raise ValueError("Increment source and target must differ")
+        updates = (
+            self._file_metadata_updates(checklist, notes, None)
+            if checklist is not None or notes is not None
+            else {}
+        )
+        requested_source = source_filepath
+        requested_target = target_filepath
+
+        def release(state):
+            source_filepath = (
+                self.resolve_known_file_path(state, requested_source)
+                or requested_source
+            )
+            target_filepath = (
+                self.resolve_known_file_path(state, requested_target)
+                or requested_target
+            )
+            artists = state.setdefault("artists", {})
+            if not isinstance(artists, dict):
+                raise GitMetadataError("Artists state must be a JSON object")
+            artist_state = artists.get(artist)
+            if not isinstance(artist_state, dict):
+                raise GitMetadataConflict(f"{artist!r} has no active checkout")
+            filepath = artist_state.get("current_file")
+            if filepath not in {source_filepath, target_filepath}:
+                raise GitMetadataConflict(
+                    f"{artist!r} does not have either increment endpoint checked out"
+                )
+
+            files = state.setdefault("files", {})
+            if not isinstance(files, dict):
+                raise GitMetadataError("Files state must be a JSON object")
+            file_metadata = files.setdefault(filepath, {})
+            if not isinstance(file_metadata, dict):
+                raise GitMetadataError(
+                    f"Metadata for {filepath!r} must be a JSON object"
+                )
+            self._apply_file_metadata_updates(state, filepath, file_metadata, updates)
+            file_metadata["last_checked_in_by"] = artist
+            artist_state["current_file"] = ""
+            artist_state["blender_open"] = False
+            return True
+
+        return self.transact(operation_id, release)
+
     def transact_release_checkout(
         self,
         operation_id,
@@ -1553,6 +1616,7 @@ class GitMetadataRepository:
         if not filepath or not reviewer:
             raise ValueError("Filepath and reviewer must not be empty")
         decided_at = datetime.now(timezone.utc).isoformat()
+        unlock_id = uuid4().hex
 
         def approve(state):
             files = state.setdefault("files", {})
@@ -1595,19 +1659,21 @@ class GitMetadataRepository:
                 not isinstance(name, str) for name in approvals
             ):
                 raise GitMetadataError("SSOT unlock approvals must be a JSON array")
+            if len(set(approvals)) != len(approvals):
+                raise GitMetadataError("SSOT unlock approvals must be distinct")
+            if len(approvals) >= 2:
+                ssot_metadata["ssot_unlock_ready"] = True
+                ssot_metadata.setdefault("ssot_unlock_id", unlock_id)
+                return {
+                    "approval_count": len(approvals),
+                    "ready": True,
+                    "source_filepath": source_filepath,
+                    "unlock_id": ssot_metadata["ssot_unlock_id"],
+                }
             if reviewer in approvals:
-                if len(approvals) >= 2:
-                    ssot_metadata["ssot_unlock_ready"] = True
-                    return {
-                        "approval_count": len(approvals),
-                        "ready": True,
-                        "source_filepath": source_filepath,
-                    }
                 raise GitMetadataConflict(
                     f"{reviewer!r} has already approved this SSOT unlock"
                 )
-            if len(approvals) >= 2:
-                raise GitMetadataConflict("SSOT unlock already has two approvals")
             approvals.append(reviewer)
             approval_log = ssot_metadata.setdefault("ssot_unlock_approval_log", [])
             if not isinstance(approval_log, list):
@@ -1620,10 +1686,13 @@ class GitMetadataRepository:
                 }
             )
             ssot_metadata["ssot_unlock_ready"] = len(approvals) >= 2
+            if ssot_metadata["ssot_unlock_ready"]:
+                ssot_metadata["ssot_unlock_id"] = unlock_id
             return {
                 "approval_count": len(approvals),
                 "ready": ssot_metadata["ssot_unlock_ready"],
                 "source_filepath": source_filepath,
+                "unlock_id": ssot_metadata.get("ssot_unlock_id"),
             }
 
         return self.transact(operation_id, approve)
@@ -1634,6 +1703,7 @@ class GitMetadataRepository:
         filepath,
         source_filepath,
         deleted,
+        unlock_id=None,
     ):
         filepath = str(filepath).strip()
         source_filepath = str(source_filepath).strip()
@@ -1654,6 +1724,8 @@ class GitMetadataRepository:
                 or ssot_metadata.get("ssot_unlock_ready") is not True
             ):
                 raise GitMetadataConflict("SSOT unlock does not have two approvals")
+            if unlock_id is not None and ssot_metadata.get("ssot_unlock_id") != unlock_id:
+                raise GitMetadataConflict("The SSOT unlock has changed")
             linked_source = ssot_metadata.get("ssot_source_filepath")
             if linked_source is not None and linked_source != source_filepath:
                 raise GitMetadataConflict("SSOT unlock source filepath has changed")
@@ -1663,10 +1735,10 @@ class GitMetadataRepository:
             if str(source_metadata.get("status", "wip")).casefold() == "ssot":
                 raise GitMetadataConflict("SSOT source reference is not a WIP file")
 
-            source_metadata["ssot_promotion_approval_names"] = []
-            source_metadata["ssot_promotion_approvals"] = 0
-            source_metadata["ssot_promotion_ready"] = False
             if deleted:
+                source_metadata["ssot_promotion_approval_names"] = []
+                source_metadata["ssot_promotion_approvals"] = 0
+                source_metadata["ssot_promotion_ready"] = False
                 files.pop(filepath, None)
                 for artist_state in artists.values():
                     if not isinstance(artist_state, dict):

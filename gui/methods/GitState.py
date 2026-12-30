@@ -95,11 +95,11 @@ class GitStateMethods:
             return []
         return [(artist, filepath, opened_at.isoformat())]
 
-    def refresh_git_state(self, show_errors=True, check_approvals=True):
+    def refresh_git_state(self, show_errors=True, check_approvals=True, read=None):
         if self.repository is None:
             return
         try:
-            state = self.repository.read()
+            state = (read or self.repository.read)()
         except (GitMetadataError, OSError, ValueError) as error:
             self.git_status_var.set("Git connection failure")
             self.git_status_message_var.set(f"Refresh failed: {error}")

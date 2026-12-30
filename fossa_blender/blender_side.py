@@ -225,6 +225,36 @@ def _queue_checkin(filepath, checklist=None, notes=None):
     return _enqueue("checkin", payload, retry_offline=True)
 
 
+def _queue_increment_checkout_release(filepath):
+    request_id = STATE["increment_request"]
+    request = STATE["pending"].get(request_id)
+    if (
+        STATE["checkout"] != "increment_pending"
+        or not isinstance(request, dict)
+        or request.get("action") != "increment"
+    ):
+        raise RuntimeError("The pending increment request could not be found")
+
+    source = request.get("source_filepath")
+    target = request.get("target_filepath")
+    if not isinstance(source, str) or not isinstance(target, str):
+        raise RuntimeError("The pending increment paths could not be found")
+    release_request_id = _enqueue(
+        "release_increment_checkout",
+        {
+            "artist": STATE["artist"],
+            "source_filepath": source,
+            "target_filepath": target,
+            "filepath": filepath,
+            "checklist": _current_checklist(),
+            "notes": _current_notes(),
+        },
+        retry_offline=True,
+    )
+    request["release_after_completion"] = True
+    return release_request_id
+
+
 def _queue_file_metadata():
     if STATE["loading_metadata"]:
         return
@@ -609,7 +639,10 @@ def _handle_response(request_id, request, response):
                         f"in All Files. {error}"
                     )
         elif action == "increment":
-            if request.get("already_saved"):
+            if request.get("release_after_completion"):
+                if request_id == STATE["increment_request"]:
+                    STATE["increment_request"] = ""
+            elif request.get("already_saved"):
                 source = request.get("source_filepath")
                 target = request.get("target_filepath")
                 if (
@@ -648,6 +681,14 @@ def _handle_response(request_id, request, response):
                 )
             if request_id == STATE["increment_request"]:
                 STATE["increment_request"] = ""
+        elif action == "release_increment_checkout":
+            filepath = request.get("filepath")
+            filename = Path(filepath).name if isinstance(filepath, str) else "file"
+            STATE["sync_error"] = (
+                f"Fossa could not release the increment checkout after saving "
+                f"a local copy of {filename}: {response.get('error', 'unknown error')}"
+            )
+            print(STATE["sync_error"], file=sys.stderr)
         elif action == "checkin":
             filepath = request.get("filepath")
             if STATE["checkin_requests"].get(filepath) == request_id:
@@ -664,7 +705,10 @@ def _handle_response(request_id, request, response):
                 STATE["checkout"] = "checked_out"
             STATE["sync_error"] = error_message
             print(error_message, file=sys.stderr)
-        print(f"Fossa {action} failed: {response.get('error', 'unknown error')}")
+        if not (
+            action == "increment" and request.get("release_after_completion")
+        ):
+            print(f"Fossa {action} failed: {response.get('error', 'unknown error')}")
     elif action == "checkout":
         filepath = request.get("filepath")
         is_current = (
@@ -724,6 +768,12 @@ def _handle_response(request_id, request, response):
         ):
             STATE["checkout"] = "checked_in"
             STATE["sync_error"] = ""
+    elif action == "release_increment_checkout":
+        if (
+            request.get("filepath") == STATE["filepath"]
+            and STATE["checkout"] == "not_connected"
+        ):
+            STATE["sync_error"] = ""
     elif action == "file_metadata":
         STATE["unsynced_requests"].discard(request_id)
         STATE["sync_status"] = (
@@ -734,7 +784,9 @@ def _handle_response(request_id, request, response):
         target = request.get("target_filepath")
         source = request.get("source_filepath")
         same_load = request.get("load_generation") == STATE["load_generation"]
-        if request.get("already_saved"):
+        if request.get("release_after_completion"):
+            STATE["increment_request"] = ""
+        elif request.get("already_saved"):
             STATE["increment_request"] = ""
             if same_load and target == _current_filepath():
                 STATE["filepath"] = target
@@ -1169,7 +1221,24 @@ def _save_post(_unused):
             return
         if _is_local_copy(filepath):
             source = STATE["filepath"]
-            if source and STATE["checkout"] in {
+            if source and STATE["checkout"] == "increment_pending":
+                try:
+                    _queue_increment_checkout_release(filepath)
+                except (
+                    OSError,
+                    RuntimeError,
+                    sqlite3.Error,
+                    TypeError,
+                    ValueError,
+                ) as error:
+                    STATE["sync_error"] = (
+                        "The local copy was saved, but Fossa could not queue "
+                        f"the increment checkout release: {error}"
+                    )
+                    print(STATE["sync_error"], file=sys.stderr)
+                else:
+                    STATE["sync_error"] = ""
+            elif source and STATE["checkout"] in {
                 "checked_out",
                 "increment_save_failed",
             }:

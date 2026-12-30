@@ -1,14 +1,22 @@
 """File checkout and SSOT approval actions for the Git-backed GUI."""
 
 from pathlib import Path
+from queue import Empty, Queue
 import re
+import shutil
 import sqlite3
+import stat
+from threading import Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
 import time
 from uuid import uuid4
 
-from db.git_metadata_prototype import GitMetadataError, GitMetadataRepository
+from db.git_metadata_prototype import (
+    GitMetadataConflict,
+    GitMetadataError,
+    GitMetadataRepository,
+)
 from gui.objects.BlenderFile import infer_file_metadata, reconcile_file_checklist
 
 
@@ -786,8 +794,23 @@ class GitFileMethods:
         popup.title(f"File metadata - {Path(filepath).name}")
         popup.geometry("560x620")
         popup.transient(self.main_window)
-        body = ttk.Frame(popup, padding=10)
-        body.pack(fill="both", expand=True)
+        viewport = ttk.Frame(popup)
+        viewport.pack(fill="both", expand=True)
+        canvas = tk.Canvas(viewport, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        body = ttk.Frame(canvas, padding=10)
+        body_window = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind(
+            "<Configure>",
+            lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(body_window, width=event.width),
+        )
         ttk.Label(body, text=filepath, wraplength=520).pack(anchor="w", pady=(0, 8))
         for label, key in (
             ("Project", "project_name"),
@@ -908,6 +931,157 @@ class GitFileMethods:
 
         self._submit_ssot_promotion_request(filepath)
 
+    def _finish_ssot_unlock(self, filepath, source_filepath, unlock_id):
+        if (
+            not isinstance(unlock_id, str)
+            or len(unlock_id) != 32
+            or any(character not in "0123456789abcdef" for character in unlock_id)
+        ):
+            raise ValueError("Invalid SSOT unlock ID")
+        path = Path(filepath)
+        staging = path.with_name(f".{path.name}.fossa-unlock-{unlock_id}")
+        backup = staging / path.name
+        partial = staging / "copying"
+        lock = staging / "lock"
+        staging.mkdir(exist_ok=True)
+        try:
+            with lock.open("x"):
+                pass
+        except FileExistsError as error:
+            raise GitMetadataConflict(
+                f"Another unlock is in progress. If it was interrupted, confirm "
+                f"no one is working on it before removing {lock}."
+            ) from error
+        try:
+            state = self.repository.read()
+            files = state.get("files", {})
+            metadata = files.get(filepath) if isinstance(files, dict) else None
+            if (
+                not isinstance(metadata, dict)
+                or str(metadata.get("status", "")).casefold() != "ssot"
+                or metadata.get("ssot_unlock_ready") is not True
+                or metadata.get("ssot_unlock_id") != unlock_id
+            ):
+                raise GitMetadataConflict("The SSOT unlock has changed")
+            try:
+                file_stat = path.lstat()
+            except FileNotFoundError:
+                file_stat = None
+            if file_stat is not None:
+                if not (
+                    stat.S_ISREG(file_stat.st_mode)
+                    or stat.S_ISLNK(file_stat.st_mode)
+                ):
+                    raise ValueError(f"The SSOT path is not a file: {filepath}")
+                shutil.copy2(path, partial)
+                partial.replace(backup)
+                path.unlink()
+            else:
+                try:
+                    backup_stat = backup.stat()
+                except FileNotFoundError as error:
+                    raise FileNotFoundError(
+                        f"The SSOT file and its unlock backup are unavailable: {filepath}"
+                    ) from error
+                if not stat.S_ISREG(backup_stat.st_mode):
+                    raise ValueError(f"The SSOT unlock backup is not a file: {backup}")
+            try:
+                self.repository.transact_complete_ssot_unlock(
+                    f"ssot-unlock-{unlock_id}",
+                    filepath,
+                    source_filepath,
+                    True,
+                    unlock_id,
+                )
+            except (GitMetadataError, OSError, ValueError) as error:
+                raise GitMetadataError(
+                    f"{error}\nThe SSOT backup is retained at {backup}. "
+                    "Retry the ready unlock from Pending Approvals. If it no "
+                    "longer appears, check whether the unlock completed before "
+                    "removing the backup."
+                ) from error
+            try:
+                backup.unlink()
+            except OSError as error:
+                raise OSError(
+                    f"The unlock was completed, but its backup could not be "
+                    f"deleted at {backup}: {error}"
+                ) from error
+        finally:
+            lock.unlink()
+            if not backup.exists() and not partial.exists():
+                staging.rmdir()
+
+    def _approve_ssot_unlock(self, filepath, parent):
+        try:
+            result = self.repository.transact_approve_ssot_unlock(
+                uuid4().hex,
+                filepath,
+                self.selected_who,
+            )
+        except (GitMetadataError, OSError, ValueError) as error:
+            messagebox.showerror(
+                "Could not approve SSOT unlock",
+                str(error),
+                parent=parent,
+            )
+            self.refresh_git_state(show_errors=False, check_approvals=False)
+            return False
+        if result["ready"]:
+            outcomes = Queue()
+
+            def finish():
+                try:
+                    self._finish_ssot_unlock(
+                        filepath, result["source_filepath"], result["unlock_id"]
+                    )
+                except (GitMetadataError, OSError, ValueError) as error:
+                    outcomes.put(error)
+                else:
+                    outcomes.put(None)
+
+            worker = Thread(target=finish, daemon=True)
+            worker.start()
+
+            def poll():
+                try:
+                    error = outcomes.get_nowait()
+                except Empty:
+                    if worker.is_alive():
+                        self.main_window.after(100, poll)
+                        return
+                    error = RuntimeError(
+                        "The unlock worker stopped unexpectedly; see the application log."
+                    )
+                self.refresh_git_state(show_errors=False, check_approvals=False)
+                if error is not None:
+                    messagebox.showerror(
+                        "Could not complete SSOT unlock",
+                        str(error),
+                        parent=self.main_window,
+                    )
+                else:
+                    messagebox.showinfo(
+                        "SSOT unlocked",
+                        "The SSOT copy was deleted and its WIP approvals were removed.",
+                        parent=self.main_window,
+                    )
+
+            self.main_window.after(100, poll)
+            self.refresh_git_state(show_errors=False, check_approvals=False)
+            self.git_status_message_var.set(
+                f"Creating a recovery copy for {Path(filepath).name}."
+            )
+            self._update_status_bar()
+        else:
+            self.refresh_git_state(show_errors=False, check_approvals=False)
+            messagebox.showinfo(
+                "SSOT unlock approval recorded",
+                f"Approval recorded ({result['approval_count']}/2).",
+                parent=parent,
+            )
+        return True
+
     def _request_ssot_unlock(self):
         selection = self.locks_treeview.selection()
         if not selection:
@@ -945,70 +1119,16 @@ class GitFileMethods:
         ).pack(anchor="w", pady=(8, 0))
         ttk.Label(
             body,
-            text="Two distinct approvals will delete this SSOT copy.",
+            text=(
+                "Two distinct approvals will delete this SSOT copy. "
+                "A temporary recovery copy requires free space on the drive."
+            ),
             wraplength=420,
         ).pack(anchor="w", pady=(8, 12))
 
-        def finish_unlock(source_filepath):
-            delete_error = None
-            try:
-                Path(filepath).unlink(missing_ok=True)
-            except OSError as error:
-                delete_error = error
-            try:
-                self.repository.transact_complete_ssot_unlock(
-                    uuid4().hex,
-                    filepath,
-                    source_filepath,
-                    delete_error is None,
-                )
-            except (GitMetadataError, OSError, ValueError) as error:
-                messagebox.showerror(
-                    "Could not finalize SSOT unlock",
-                    str(error),
-                    parent=popup,
-                )
-                return
-            popup.destroy()
-            self.refresh_git_state(show_errors=False)
-            if delete_error is not None:
-                messagebox.showerror(
-                    "SSOT copy could not be deleted",
-                    "The WIP SSOT approvals were removed, but the SSOT copy "
-                    f"remains on disk:\n{delete_error}",
-                    parent=self.main_window,
-                )
-            else:
-                messagebox.showinfo(
-                    "SSOT unlocked",
-                    "The SSOT copy was deleted and its WIP approvals were removed.",
-                    parent=self.main_window,
-                )
-
         def approve_unlock():
-            try:
-                result = self.repository.transact_approve_ssot_unlock(
-                    uuid4().hex,
-                    filepath,
-                    self.selected_who,
-                )
-            except (GitMetadataError, OSError, ValueError) as error:
-                messagebox.showerror(
-                    "Could not approve SSOT unlock",
-                    str(error),
-                    parent=popup,
-                )
-                return
-            if result["ready"]:
-                finish_unlock(result["source_filepath"])
-                return
-            popup.destroy()
-            self.refresh_git_state(show_errors=False)
-            messagebox.showinfo(
-                "SSOT unlock approval recorded",
-                f"Approval recorded ({result['approval_count']}/2).",
-                parent=self.main_window,
-            )
+            if self._approve_ssot_unlock(filepath, popup):
+                popup.destroy()
 
         buttons = ttk.Frame(body)
         buttons.pack(fill="x")

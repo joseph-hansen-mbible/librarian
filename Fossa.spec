@@ -1,5 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
+import tomllib
+
 from PyInstaller.utils.hooks import collect_submodules
+
+with (Path(SPECPATH) / 'pyproject.toml').open('rb') as project_file:
+    version = tomllib.load(project_file)['project']['version']
 
 hiddenimports = []
 hiddenimports += collect_submodules('gui')
@@ -56,4 +62,6 @@ app = BUNDLE(
     name='Fossa.app',
     icon='gui/assets/icon.icns',
     bundle_identifier=None,
+    version=version,
+    info_plist={'CFBundleVersion': version},
 )
