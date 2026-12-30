@@ -1,5 +1,24 @@
 # Changelog
 
+## Fossa 2.5.1 (in dev)
+
+### Features
+- [x] Format Approval Log to be readable
+- [x] UI speedups:
+  - File rows rebuild about 75% faster (22 ms to 5 ms in testing) and no longer re-check the network drive on every refresh
+  - The Project tab and the rest of the window no longer pause while Fossa checks GitHub every 5 seconds
+  - The Checklists tab also refreshes without repeatedly re-checking the network drive
+
+### Bug Fixes
+- [x] Allow scrolling long file checklists
+- [x] Recognize tracked Blender files opened through filesystem path aliases
+- [x] Fix Fossa.spec for About > About Fossa menu on MacOS
+- [x] Show SSOT unlocks in Pending Approvals and preserve a recoverable backup until unlock metadata is saved
+- [x] A disconnected network drive could give a false positive for SSOT unlock success
+- [x] SSOT unlocks weren't showing in Pending Approvals
+
+----------
+
 ## Fossa 2.5
 ### Features
 - [x] Help menu
@@ -7,8 +26,6 @@
 - [x] Project-specific character rig checklists with a project filter and two-approval gating, editable SSOT checklists, and requester withdrawal of pending checklist changes (https://github.com/joseph-hansen-mbible/librarian/issues/42)
 - [x] Outstanding Approvals Button (https://github.com/joseph-hansen-mbible/librarian/issues/46)
 
-### Bug Fixes
-- [x] Recognize tracked Blender files opened through filesystem path aliases
 
 ### UI Improvements
 #### General
