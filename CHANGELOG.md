@@ -7,7 +7,7 @@
 - [x] UI speedups:
   - File rows rebuild about 75% faster (22 ms to 5 ms in testing) and no longer re-check the network drive on every refresh
   - The Project tab and the rest of the window no longer pause while Fossa checks GitHub every 5 seconds
-  - The Checklists tab also refreshes without repeatedly re-checking the network drive
+  - The Checklists tab also refreshes without re-checking the network drive
 
 ### Bug Fixes
 - [x] Allow scrolling long file checklists
@@ -16,6 +16,7 @@
 - [x] Show SSOT unlocks in Pending Approvals and preserve a recoverable backup until unlock metadata is saved
 - [x] A disconnected network drive could give a false positive for SSOT unlock success
 - [x] SSOT unlocks weren't showing in Pending Approvals
+- [x] Release the pending increment checkout when switching to a local copy
 
 ----------
 
