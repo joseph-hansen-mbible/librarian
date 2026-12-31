@@ -11,6 +11,7 @@
   - The Checklists tab also refreshes without re-checking the network drive
 
 ### Bug Fixes
+- [x] Open the latest increment when using the command bar (#50)
 - [x] Allow scrolling long file checklists
 - [x] Recognize tracked Blender files opened through filesystem path aliases
 - [x] Fix Fossa.spec for About > About Fossa menu on MacOS

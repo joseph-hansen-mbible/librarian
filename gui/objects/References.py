@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class References:
     DEFAULT_PENDING_APPROVAL_TIME = "08:00"
-    FOSSA_VERSION = 251
+    FOSSA_VERSION = 252
 
     # basically a global manager
     def __init__(self):

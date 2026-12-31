@@ -107,11 +107,32 @@ class GitCommandMethods:
                 project.directory_path,
                 project.project_code,
             )
+            if not filepath.is_absolute():
+                raise ValueError("The project directory must be an absolute path.")
+            family = Populators._version_family(filepath)
+            try:
+                candidates = (
+                    path
+                    for path in filepath.parent.iterdir()
+                    if Populators._version_family(path) == family and path.is_file()
+                )
+                latest = max(
+                    candidates,
+                    key=lambda path: (
+                        int(path.stem.rsplit("_", 1)[-1]),
+                        path.name.casefold(),
+                        path.name,
+                    ),
+                    default=None,
+                )
+            except FileNotFoundError:
+                latest = None
+            if latest is not None:
+                filepath = latest
+                blender_file.version = int(filepath.stem.rsplit("_", 1)[-1])
             file_metadata = _BlenderFileMetadata(blender_file, project)
             file_metadata["project_code"] = project.project_code
             file_metadata["grayboxing_ready"] = level_ready
-            if not filepath.is_absolute():
-                raise ValueError("The project directory must be an absolute path.")
             if filepath.exists():
                 if not filepath.is_file():
                     raise ValueError(f"The Blender file path is not a file: {filepath}")
